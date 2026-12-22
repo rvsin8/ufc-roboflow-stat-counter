@@ -1,0 +1,15 @@
+.DS_Store
+*.mp4
+*.mov
+*.avi
+*.webm
+*.mkv
+*.py[cod]
+__pycache__/
+*.env
+.env.*
+.venv/
+venv/
+output/
+*.pem
+*.key

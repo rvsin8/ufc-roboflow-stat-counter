@@ -1,0 +1,186 @@
+"""Loopback-only review app. Cloud inference is disabled unless explicitly enabled."""
+
+import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import mimetypes
+import os
+from pathlib import Path
+import secrets
+import select
+import shutil
+import socket
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Lock
+from urllib.parse import unquote, urlsplit
+
+import fight
+
+
+HOST = "127.0.0.1"
+PORT = 8765
+ADDRESS = f"{HOST}:{PORT}"
+ORIGIN = f"http://{ADDRESS}"
+WEB = Path(__file__).resolve().with_name("web")
+MAX_BYTES = 256 * 1024 * 1024
+EVERY = 6
+
+
+def valid_origin(headers, *, post=False):
+    origins = headers.get_all("Origin", [])
+    return (headers.get_all("Host") == [ADDRESS]
+            and (origins == [ORIGIN] or (not origins and not post))
+            and headers.get("Sec-Fetch-Site", "none") in {"same-origin", "none"})
+
+
+def authorize(headers, token):
+    if not valid_origin(headers, post=True):
+        return 403, "Use the local studio address."
+    given = headers.get("X-Fightcut-Token", "")
+    if not given.isascii() or not secrets.compare_digest(given, token):
+        return 403, "Refresh the studio to renew your session."
+    if headers.get("Content-Type") != "application/octet-stream":
+        return 415, "Expected the video as a binary upload."
+    if headers.get("Transfer-Encoding") or headers.get("Content-Encoding"):
+        return 400, "Streaming or compressed requests are unsupported."
+    lengths = headers.get_all("Content-Length", [])
+    if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit() or len(lengths[0]) > 10:
+        return 411, "One valid Content-Length header is required."
+    if not 12 <= int(lengths[0]) <= MAX_BYTES:
+        return 413, "Select an MP4 or MOV up to 256 MiB."
+    return None
+
+
+def write_upload(stream, size, path):
+    first = stream.read(12)
+    if len(first) != 12 or first[4:8] != b"ftyp":
+        raise ValueError("Select a self-contained MP4 or MOV with a file-type header.")
+    with path.open("xb") as out:
+        out.write(first)
+        remaining = size - len(first)
+        while remaining:
+            chunk = stream.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                raise ValueError("Incomplete video upload.")
+            out.write(chunk)
+            remaining -= len(chunk)
+
+
+def analyze(video, key, disconnected):
+    clock = fight.frame_clock(video, restricted=True)
+    workspace = os.getenv("ROBOFLOW_WORKSPACE", fight.WORKSPACE)
+    workflow = os.getenv("ROBOFLOW_WORKFLOW", fight.WORKFLOW)
+
+    def predict(image):
+        if disconnected():
+            raise ConnectionAbortedError()
+        return fight.request_predictions(image, key=key, workspace=workspace, workflow=workflow)
+
+    samples = fight.video_samples(video, clock, EVERY, predict, restricted=True)
+    data = fight.build(samples, "Roboflow predictions")
+    data.update(source="video", every=EVERY, workspace=workspace, workflow=workflow)
+    return data
+
+
+class Studio(BaseHTTPRequestHandler):
+    timeout = 30
+
+    def log_message(self, *args):
+        # Never log headers, request paths, credentials or upload metadata.
+        pass
+
+    def reply(self, code, data):
+        body = json.dumps(data, allow_nan=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        super().end_headers()
+
+    def do_GET(self):
+        if not valid_origin(self.headers):
+            return self.reply(403, {"error": "Use the local studio address."})
+        if self.path == "/api/status":
+            return self.reply(200, {"enabled": bool(self.server.key), "token": self.server.token})
+        try:
+            name = unquote(urlsplit(self.path).path).lstrip("/") or "index.html"
+            target = (WEB / name).resolve()
+            if not target.is_relative_to(WEB) or not target.is_file():
+                raise FileNotFoundError()
+            f = target.open("rb")
+        except (OSError, ValueError, RuntimeError):
+            return self.reply(404, {"error": "File unavailable."})
+        with f:
+            self.send_response(200)
+            mime = mimetypes.guess_type(target)[0] or "application/octet-stream"
+            if target.suffix in {".js", ".mjs"}:
+                mime = "text/javascript"
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
+            self.end_headers()
+            shutil.copyfileobj(f, self.wfile)
+
+    def disconnected(self):
+        ready, _, _ = select.select([self.connection], [], [], 0)
+        return bool(ready) and not self.connection.recv(1, socket.MSG_PEEK)
+
+    def do_POST(self):
+        if self.path != "/api/analyze":
+            return self.reply(404, {"error": "Endpoint unavailable."})
+        denied = authorize(self.headers, self.server.token)
+        if denied:
+            return self.reply(denied[0], {"error": denied[1]})
+        if not self.server.key:
+            return self.reply(403, {"error": "Cloud analysis is disabled."})
+        if not self.server.busy.acquire(blocking=False):
+            return self.reply(409, {"error": "Another video is being analyzed."})
+        try:
+            with TemporaryDirectory(prefix="fightcut-") as folder:
+                video = Path(folder) / "upload.mp4"
+                write_upload(self.rfile, int(self.headers["Content-Length"]), video)
+                data = analyze(video, self.server.key, self.disconnected)
+            self.reply(200, data)
+        except ConnectionError:
+            return
+        except ValueError as e:
+            self.reply(422, {"error": str(e)})
+        except (subprocess.SubprocessError, OSError):
+            self.reply(422, {"error": "Video unavailable. Check the format and FFmpeg installation."})
+        finally:
+            self.server.busy.release()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cloud", action="store_true", help="enable paid Roboflow frame analysis when requested")
+    args = parser.parse_args()
+    if not (WEB / "index.html").is_file():
+        parser.error("place the web/ folder beside studio.py")
+    key = os.getenv("ROBOFLOW_API_KEY", "") if args.cloud else ""
+    if args.cloud and not key:
+        parser.error("set ROBOFLOW_API_KEY locally before starting cloud mode")
+    if args.cloud and not all(shutil.which(tool) for tool in ("ffmpeg", "ffprobe")):
+        parser.error("install FFmpeg and ffprobe first")
+    with ThreadingHTTPServer((HOST, PORT), Studio) as server:
+        server.daemon_threads = False  # let in-flight temporary-file cleanup finish on exit
+        server.key = key
+        server.token = secrets.token_urlsafe(32)
+        server.busy = Lock()
+        print(f"Open {ORIGIN} in your browser. Cloud analysis is {'enabled' if key else 'disabled'}.")
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("Closing studio.")
+
+
+if __name__ == "__main__":
+    main()

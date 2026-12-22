@@ -1,10 +1,11 @@
 # run_detection_workflow.py
+import os
 import cv2
 from inference import InferencePipeline
 import time
 
 # ─── CONFIG ───────────────────────────────────────────────────────────────────
-API_KEY        = "Bg7PeInJakWgMqsR7S1w"
+API_KEY = os.environ["ROBOFLOW_API_KEY"]
 WORKSPACE_NAME = "visionary-project-a56hi"      
 WORKFLOW_ID    = "production3" 
 INPUT_VIDEO    = "testVideoSwitch.mp4"
@@ -107,4 +108,4 @@ pipeline = InferencePipeline.init_with_workflow(
 )
 
 pipeline.start()  
-pipeline.join()  
+pipeline.join()

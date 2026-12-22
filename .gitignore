@@ -42,3 +42,9 @@ Thumbs.db
 *.avi
 *.mov
 output/
+*.webm
+*.mkv
+.env
+.env.*
+*.pem
+*.key

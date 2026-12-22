@@ -1,0 +1,15 @@
+.metrics{width:100%;border-collapse:collapse;font-size:.89rem}
+.metrics th,.metrics td{text-align:right;border-bottom:1px solid #343942;padding:10px 3px;font-variant-numeric:tabular-nums}
+.metrics th{color:#b7bfce;font-weight:400}
+.metrics :first-child{text-align:left}
+.metrics i{margin-right:6px}
+.stats{display:flex;align-items:baseline;gap:20px;justify-content:space-between}
+.stats strong{display:block;font-weight:700;font-size:1.5rem}
+.diff{display:grid;gap:8px;max-height:185px;overflow:auto}
+.diff button{background:#20262d;padding:11px;font-size:.88rem;justify-content:start;white-space:normal;text-align:left}
+.diff button span{color:var(--lime);font-variant-numeric:tabular-nums}
+.compareNote{font-size:.83rem!important}
+@media(max-width:1050px){#ticks:has(span:nth-child(11)) span:nth-child(even){display:none}}
+@media(max-width:800px){.fightHead .right{gap:8px}.fightHead .right button,.fightHead .right select{min-height:38px}#ticks span:nth-child(even){display:none}}
+@media(max-width:590px){#ticks span:nth-child(even){display:none}.fightHead .right .secondary{font-size:.85rem;gap:6px;padding:0 10px}.fightHead .right{justify-content:flex-start}.fightHead .right select{padding:0 28px 0 9px;font-size:.85rem}.fightHead .right .select:after{right:11px}.fightHead:has(#roundBox[hidden]) .right{width:100%}#compare{flex:1}.stats{gap:6px}.stats strong{font-size:1.22rem}.metrics{font-size:.79rem}.metrics i{display:none}.stats .hint{font-size:.78rem!important}#inner .controls{gap:9px}}
+@media(max-width:385px){.fightHead .right .secondary svg{display:none}}

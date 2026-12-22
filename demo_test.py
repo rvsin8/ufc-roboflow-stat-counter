@@ -1,4 +1,5 @@
 # Import the InferencePipeline object
+import os
 from inference import InferencePipeline
 import cv2
 
@@ -15,7 +16,7 @@ def my_sink(result, video_frame):
 
 # initialize a pipeline object
 pipeline = InferencePipeline.init_with_workflow(
-    api_key="Bg7PeInJakWgMqsR7S1w",
+    api_key=os.environ["ROBOFLOW_API_KEY"],
     workspace_name="visionary-project-a56hi",
     workflow_id="production3",
     video_reference=0, # Path to video, device id (int, usually 0 for built in webcams), or RTSP stream url
