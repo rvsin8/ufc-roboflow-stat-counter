@@ -1,10 +1,21 @@
 from pathlib import Path
+from fractions import Fraction
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from fight import frame_clock, media_env
-from reel import render
+from reel import render, output_rate
+
+
+class TestRate(unittest.TestCase):
+    def test_missing_rate_comes_from_decoded_clock(self):
+        clock = [i * .12 for i in range(31)]
+        for rate in (None, "0/0", "N/A", "10000/1"):
+            self.assertEqual(output_rate({"avg_frame_rate": rate}, clock), Fraction(25, 3))
+        self.assertEqual(output_rate({"avg_frame_rate": "30000/1001"}, clock), Fraction(30000, 1001))
+        with self.assertRaisesRegex(ValueError, "frame rate"):
+            output_rate({}, [0, 3, 6])
 
 
 @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')

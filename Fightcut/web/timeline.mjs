@@ -53,7 +53,7 @@ function sampler(url,strip,placeholder) {
   }}
 }
 
-export function setupTimeline({read,seek,pause,select,clock,paint,still=pic=>'stills/'+pic+'.jpg'}) {
+export function setupTimeline({read,seek,pause,select,clock,paint}) {
   const $=id=>document.getElementById(id)
   const film=$('film'), zoom=$('zoom'), plus=$('zoomIn'), minus=$('zoomOut')
   film.innerHTML=`
@@ -108,17 +108,11 @@ export function setupTimeline({read,seek,pause,select,clock,paint,still=pic=>'st
     for(let i=start;i<end;i++) {
       if(tiles.has(i))continue
       const time=(i+.5)/tileCount*project.duration
-      const row=project.segments[segmentAt(project.segments,time)]
-      const picture=project.kind==='demo' && row.pic
-      const tile=document.createElement(picture?'img':'canvas')
+      const tile=document.createElement('canvas')
       tile.style.left=pct(i/tileCount)
       tile.style.width=pct(1/tileCount)
       tile.dataset.time=time
-      if(picture) {
-        tile.alt=''
-        tile.decoding='async'
-        tile.src=still(row.pic)
-      } else if(decoder) tile.dataset.decode=''
+      if(decoder) tile.dataset.decode=''
       else thumbnail(tile)
       strip.append(tile)
       tiles.set(i,tile)

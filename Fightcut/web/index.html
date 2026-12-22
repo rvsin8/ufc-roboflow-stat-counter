@@ -8,18 +8,18 @@
 <title>Fightcut · Home</title>
 <link rel="icon" type="image/svg+xml" href="mark.svg?v=5">
 <link rel="preload" href="backdrop.webp" as="image">
-<link rel="preload" href="standing.webp" as="image" fetchpriority="high">
 <link rel="preload" href="regular.woff" as="font" type="font/woff" crossorigin>
-<link rel="modulepreload" href="./app.mjs?v=glass2">
-<link rel="modulepreload" href="./dashboard.mjs?v=glass2">
-<link rel="modulepreload" href="./timeline.mjs?v=glass2">
-<link rel="stylesheet" href="style.css?v=glass2">
-<link rel="stylesheet" href="dashboard.css?v=glass3">
-<link rel="stylesheet" href="timeline.css?v=glass2">
-<link rel="stylesheet" href="dialogs.css?v=glass3">
-<link rel="stylesheet" href="compare.css?v=glass2">
+<link rel="modulepreload" href="./app.mjs?v=data1">
+<link rel="modulepreload" href="./dashboard.mjs?v=data1">
+<link rel="modulepreload" href="./timeline.mjs?v=data1">
+<link rel="stylesheet" href="style.css?v=data1">
+<link rel="stylesheet" href="dashboard.css?v=data1">
+<link rel="stylesheet" href="timeline.css?v=data1">
+<link rel="stylesheet" href="dialogs.css?v=data1">
+<link rel="stylesheet" href="compare.css?v=data1">
+<link rel="stylesheet" href="studio.css?v=data1">
 </head>
-<body class="at-home">
+<body class="at-home empty-studio">
 <main class="shell" aria-label="Fightcut">
  <header class="mast">
   <button id="brand" title="Fightcut home" aria-label="Fightcut home"><img src="mark.svg?v=5" alt=""></button>
@@ -36,9 +36,23 @@
   </div>
   <div class="account">
    <button id="activity" aria-label="Review updates" data-icon="bell" title="Review updates"></button>
-   <button id="profile" title="Reviewer profile"><img alt="" src="reviewer.webp?v=2"><span id="who">Ravneet</span><i data-icon="down"></i></button>
+   <button id="profile" title="Reviewer profile"><b id="avatar"></b><span id="who"></span><i data-icon="down"></i></button>
   </div>
  </header>
+ <section id="welcome">
+   <div id="drop" class="glass">
+    <div class="octagon" data-icon="upload"></div>
+    <h1>Open a fight</h1>
+    <p>Drop a video or a timeline here to start your review.</p>
+    <button id="startImport" class="primary">Choose footage</button>
+    <span class="hint">MP4, MOV, WebM, CSV or JSON</span>
+   </div>
+   <div class="welcomeActions">
+    <button id="firstLibrary" data-icon="library">Fight library</button>
+    <button id="firstReplay" data-icon="wave">Open recorded detections</button>
+    <button id="firstHelp" data-icon="help">How to review</button>
+   </div>
+ </section>
  <section class="workbench">
   <nav aria-label="Main navigation" class="rail">
     <button id="home" aria-label="Home" title="Home" data-icon="home" aria-current="page"></button>
@@ -48,11 +62,11 @@
   </nav>
   <section id="bout" class="glass homeOnly">
     <div class="between"><h2>Current fight</h2><button id="boutMenu" title="Project options" aria-label="Project options" data-icon="more"></button></div>
-    <button id="fighters" aria-label="About the current fight">
-     <span><img src="rivers.webp" alt="">Rivers</span><small>vs</small><span><img src="kovac.webp" alt="">Kovac</span>
+    <button id="fighters" aria-label="Edit fight details" hidden>
+     <span><b id="redBadge"></b><strong id="redName"></strong></span><small>vs</small><span><b id="blueBadge"></b><strong id="blueName"></strong></span>
     </button>
     <button id="projectCard" hidden><i data-icon="film"></i><span></span></button>
-    <div class="between boutFoot"><span id="weight">Welterweight</span><span id="format">3 rounds</span></div>
+    <div class="between boutFoot"><span id="weight"></span><span id="format"></span></div>
   </section>
   <section id="progress" class="glass homeOnly">
     <h2>Review progress</h2>
@@ -68,22 +82,19 @@
   </section>
   <section id="viewport" aria-label="Fight player">
     <div id="media" role="button" tabindex="0" aria-label="Play or pause footage">
-      <img id="still" src="standing.webp" alt="Illustrated MMA demo, Rivers vs Kovac" draggable="false">
       <video id="video" preload="auto" hidden playsinline></video>
       <canvas id="visual" width="1280" height="720" hidden></canvas>
     </div>
-    <div id="roundBox" aria-label="Round selection">
-     <button data-round="1">Round 1</button><button data-round="2">Round 2</button><button data-round="3">Round 3</button>
-    </div>
+    <div id="roundBox" aria-label="Round selection" hidden></div>
     <div class="transport">
-      <div class="time"><span id="elapsed">00:00</span> / <span id="length">05:00</span></div>
+      <div class="time"><span id="elapsed">00:00</span> / <span id="length"></span></div>
       <div class="transportMain">
        <button id="prev" aria-label="Previous segment" title="Previous segment" data-icon="previous"></button>
        <button id="play" aria-label="Play" data-icon="play"></button>
        <button id="next" aria-label="Next segment" title="Next segment" data-icon="next"></button>
       </div>
       <div class="transportMore"><button id="sound" hidden aria-label="Mute" data-icon="volume"></button><button id="full" aria-label="Fullscreen" title="Fullscreen" data-icon="full"></button></div>
-      <input type="range" aria-label="Seek footage" id="seek" step=".01" value="0" min="0" max="300">
+      <input type="range" aria-label="Seek footage" id="seek" step=".01" value="0" min="0">
     </div>
   </section>
   <section class="actions homeOnly" aria-label="Quick actions">
@@ -111,6 +122,7 @@
       <button id="split" data-icon="cut" title="Split at playhead">Split</button>
       <button id="saveCut" data-icon="bookmark" aria-label="Bookmark segment" title="Bookmark segment"></button>
       <button id="undo" data-icon="undo" aria-label="Undo" title="Undo" disabled></button>
+      <button id="analyze" data-icon="wave" title="Analyze video on this device" aria-label="Analyze video"><span>Analyze</span></button>
       <div id="magnify">
         <button id="zoomOut" aria-label="Zoom out" data-icon="minus"></button>
         <input id="zoom" type="range" aria-label="Timeline zoom">
@@ -124,6 +136,6 @@
 </main>
 <dialog id="modal"><div class="modalHead"><h2 id="dialogTitle"></h2><button id="close" aria-label="Close" data-icon="x"></button></div><div id="inner"></div></dialog>
 <div role="status" id="toast" hidden></div>
-<script type="module" src="./app.mjs?v=glass2"></script>
+<script type="module" src="./app.mjs?v=data1"></script>
 </body>
 </html>

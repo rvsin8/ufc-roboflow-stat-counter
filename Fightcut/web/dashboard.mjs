@@ -1,3 +1,4 @@
+export const initials=name=>(name||'').trim().split(/\s+/).filter(Boolean).slice(0,2).map(w=>[...w][0]).join('').toUpperCase()
 import {progressOf} from './review.mjs'
 // Derive both layouts from the same project and selected cut.
 export function setupDashboard({read,names,clock,reveal,pause,findPosition}){
@@ -43,16 +44,30 @@ export function setupDashboard({read,names,clock,reveal,pause,findPosition}){
    }
  }
  function panel(){
-   const {project:p,video,totalSaved}=read()
-   const demo=p.kind==='demo',sample=p.kind==='sample'
-   $('fighters').hidden=!demo
-   $('projectCard').hidden=demo
+   const {project:p,video,totalSaved,rounds,replay}=read()
+   const hasNames=!!(p.red&&p.blue)
+   $('fighters').hidden=!hasNames
+   $('projectCard').hidden=hasNames
+   for(const corner of ['red','blue']){
+     $(corner+'Name').textContent=p[corner]||''
+     $(corner+'Badge').textContent=initials(p[corner])
+   }
    $('projectCard').querySelector('span').textContent=$('title').textContent=p.title
-   $('weight').textContent=demo?'Welterweight':video?'Local video':sample?'Roboflow':'Timeline'
-   $('format').textContent=demo?'3 rounds':clock(p.duration,p.duration<60)
-   $('subtitle').textContent=demo?'Round '+p.round+' of 3':video?'Local video':sample?'Detection replay':'Timeline only'
-   $('source').title=demo?'About this illustrated demo':'About '+p.title
-   for(const b of $('roundBox').children)b.setAttribute('aria-pressed',String(+b.dataset.round===p.round))
+   const mode=video?'Local video':replay?'Detection replay':'Timeline only'
+   $('weight').textContent=p.division||mode
+   $('format').textContent=rounds.length>1?rounds.length+' rounds':clock(p.duration,p.duration<60)
+   $('subtitle').textContent=(p.round?'Round '+p.round+' · ':'')+mode
+   $('source').title='About '+p.title
+   $('roundBox').hidden=rounds.length<2
+   $('roundBox').replaceChildren(...rounds.map(r=>{
+     const b=document.createElement('button')
+     b.dataset.id=r.id
+     b.textContent='Round '+r.round
+     b.setAttribute('aria-pressed',String(r===p))
+     return b
+   }))
+   $('roundBox').classList.toggle('many',rounds.length>3)
+   $('analyze').hidden=!video
    const {reviewed,ratio,ranked}=progressOf(p.segments)
    $('percentage').textContent=Math.round(100*ratio)+'%'
    $('reviewed').textContent=reviewed+' of '+p.segments.length+(p.segments.length===1?' segment':' segments')
@@ -63,10 +78,10 @@ export function setupDashboard({read,names,clock,reveal,pause,findPosition}){
    const max=ranked[0][1]
    const byRank=ranked.map(([k,n])=>{
      const time=clock(n,p.duration<60||n<1)
-     const label='Find '+names[k]+' segments · '+time
+     const label='Find '+names[k]+' segments · '+time+' ('+Math.round(100*n/p.duration)+'%)'
      const btn='<button title="'+label+'" aria-label="'+label+'" data-state="'+k+'">'
      const text=names[k]
-     const size=(n/max*78).toFixed(3)
+     const size=(n/p.duration*100).toFixed(3)
      return {
        bar:btn+'<b>'+time+'</b><i style="height:calc((100% - 3.6em) * '+(n/max)+')"></i><small>'+text+'</small></button>',
        row:btn+'<span>'+text+'</span><i><em style="width:'+size+'%"></em></i><b>'+time+'</b></button>'

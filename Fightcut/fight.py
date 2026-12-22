@@ -4,7 +4,7 @@ import argparse
 import base64
 from collections import defaultdict, deque
 import csv
-from functools import partial
+from dataclasses import dataclass, field
 from itertools import groupby
 import json
 import math
@@ -14,12 +14,42 @@ import re
 import statistics
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from urllib.error import HTTPError, URLError
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
 STATES = ("standing", "clinch", "cage", "ground", "back", "scramble", "inactive", "unknown")
-WORKSPACE = "visionary-project-a56hi"
-WORKFLOW = "production3"
+DEFAULT_STRIDE = 6
+MAX_FRAMES = 20_000
+MAX_SECONDS = 300
+MAX_PIXELS = 9_000_000
+
+
+@dataclass(frozen=True)
+class CloudConfig:
+    """An explicit provider selection. Never serialize or log the credential."""
+    workspace: str
+    workflow: str
+    key: str = field(repr=False)
+
+    def __post_init__(self):
+        for name, value in (("ROBOFLOW_WORKSPACE", self.workspace),
+                            ("ROBOFLOW_WORKFLOW", self.workflow)):
+            if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+                raise ValueError(f"set {name} to a valid slug in your environment")
+        if not self.key or not self.key.isascii() or not self.key.isprintable() or " " in self.key:
+            raise ValueError("set ROBOFLOW_API_KEY to a valid key in your environment")
+
+    @classmethod
+    def from_env(cls):
+        names = ("ROBOFLOW_WORKSPACE", "ROBOFLOW_WORKFLOW", "ROBOFLOW_API_KEY")
+        missing = [name for name in names if not os.environ.get(name, "").strip()]
+        if missing:
+            raise ValueError("set these environment variables for cloud analysis: " + ", ".join(missing))
+        return cls(*(os.environ[name] for name in names))
+
+    def predict(self, jpeg):
+        return request_predictions(jpeg, workspace=self.workspace, workflow=self.workflow, key=self.key)
 
 
 def number(value, name):
@@ -152,7 +182,7 @@ def input_options(restricted):
     # external tracks, referenced paths, network protocols and playlists.
     return ["-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0",
             "-use_absolute_path", "0", "-max_alloc", "100000000",
-            "-max_pixels", "9000000", "-threads", "2"]
+            "-max_pixels", str(MAX_PIXELS), "-threads", "2"]
 
 
 def frame_clock(video, *, restricted=False):
@@ -161,7 +191,7 @@ def frame_clock(video, *, restricted=False):
         raise ValueError("video must be a local file")
     raw = subprocess.check_output([
         "ffprobe", "-v", "error", *input_options(restricted),
-        *(["-read_intervals", "%+#20001"] if restricted else []),
+        *(["-read_intervals", f"%+#{MAX_FRAMES + 1}"] if restricted else []),
         "-select_streams", "v:0", "-show_frames", "-show_entries",
         "frame=best_effort_timestamp_time,duration_time,pkt_duration_time:stream=duration:frame_side_data=",
         "-of", "json", str(video.resolve())], env=media_env(),
@@ -170,8 +200,8 @@ def frame_clock(video, *, restricted=False):
     frames = result.get("frames", [])
     if not frames or any("best_effort_timestamp_time" not in f for f in frames):
         raise ValueError("no usable frame presentation timestamps")
-    if restricted and len(frames) > 20000:
-        raise ValueError("the local studio accepts up to 20,000 decoded frames")
+    if restricted and len(frames) > MAX_FRAMES:
+        raise ValueError(f"the local studio accepts up to {MAX_FRAMES:,} decoded frames")
     pts = [float(f["best_effort_timestamp_time"]) for f in frames]
     clock = [round(p-pts[0], 6) for p in pts]
     tail = frames[-1].get("duration_time") or frames[-1].get("pkt_duration_time")
@@ -184,8 +214,8 @@ def frame_clock(video, *, restricted=False):
     clock.append(round(end, 6))
     if not all(math.isfinite(t) and t > s for s, t in zip(clock, clock[1:])):
         raise ValueError("non-monotone presentation times or ambiguous video duration")
-    if restricted and end > 300.05:
-        raise ValueError("the local studio accepts up to five minutes of video")
+    if restricted and clock[-1] > MAX_SECONDS:
+        raise ValueError(f"the local studio accepts up to {MAX_SECONDS} seconds of video")
     return clock
 
 
@@ -233,9 +263,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def request_predictions(jpeg, *, workspace, workflow, key):
-    for slug in (workspace, workflow):
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", slug):
-            raise ValueError("invalid workspace or workflow slug")
+    CloudConfig(workspace, workflow, key)
     url = f"https://serverless.roboflow.com/infer/workflows/{workspace}/{workflow}"
     payload = {"inputs": {"image": {"type": "base64", "value": base64.b64encode(jpeg).decode()}},
                "disable_sinks": True, "excluded_fields": ["output_image"]}
@@ -345,6 +373,42 @@ def clip(video, ledger, index, output):
                    check=True, env=media_env())
 
 
+def timer_subtitles(ledger):
+    """Generate position clocks from the actual cut boundaries, independent of playback speed."""
+    def stamp(ms):
+        minutes, rest = divmod(ms, 60_000)
+        return f"{minutes//60:02}:{minutes%60:02}:{rest//1000:02},{rest%1000:03}"
+
+    totals = defaultdict(float)
+    cue = 0
+    for s in validated(ledger)["segments"]:
+        label = s["state"]
+        start, stop = round(s["start"] * 1000), round(s["end"] * 1000)
+        for t in range(start, stop, 100):
+            cue += 1
+            elapsed = totals.copy()
+            elapsed[label] += (t-start) / 1000
+            counts = " | ".join(f"{name.title()} {seconds:.1f}s" for name, seconds in elapsed.items())
+            yield f"{cue}\n{stamp(t)} --> {stamp(min(t+100, stop))}\n{label.title()}\n{counts}\n\n"
+        totals[label] += s["end"] - s["start"]
+
+
+def preview(video, ledger):
+    if abs(frame_clock(video)[-1] - validated(ledger)["duration"]) > 0.05:
+        raise ValueError("video and ledger durations differ by more than 50 ms")
+    env = media_env()
+    for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY",
+                "SDL_VIDEODRIVER", "SDL_AUDIODRIVER", "PULSE_SERVER"):
+        if key in os.environ:
+            env[key] = os.environ[key]
+    with TemporaryDirectory(prefix="fightcut-preview-") as folder:
+        with Path(folder, "clocks.srt").open("w", encoding="utf-8") as out:
+            out.writelines(timer_subtitles(ledger))
+        subprocess.run(["ffplay", "-v", "error", "-nostats", "-autoexit",
+                        "-protocol_whitelist", "file,pipe", "-vf", "subtitles=clocks.srt",
+                        str(video.resolve())], cwd=folder, env=env, check=True)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -353,9 +417,7 @@ def main(argv=None):
     csv_cmd.add_argument("--fps", type=float, required=True, help="prediction rows per second")
     video = sub.add_parser("video", help="sample a local video and run the hosted workflow")
     video.add_argument("video", type=Path)
-    video.add_argument("--every", type=int, default=6, help="stride in decoded frames (default 6)")
-    video.add_argument("--workspace", default=os.getenv("ROBOFLOW_WORKSPACE", WORKSPACE))
-    video.add_argument("--workflow", default=os.getenv("ROBOFLOW_WORKFLOW", WORKFLOW))
+    video.add_argument("--every", type=int, default=DEFAULT_STRIDE, help="stride in decoded frames (default %(default)s)")
     video.add_argument("--cloud", action="store_true", help="send sampled frames to Roboflow, may incur charges")
     for cmd in (csv_cmd, video):
         cmd.add_argument("--title", help="display name")
@@ -368,10 +430,16 @@ def main(argv=None):
     cut.add_argument("video", type=Path)
     cut.add_argument("timeline", type=Path)
     cut.add_argument("--segment", required=True, type=int, help="one-based index")
+    view = sub.add_parser("preview", help="play local video with timers from a timeline JSON file")
+    view.add_argument("video", type=Path)
+    view.add_argument("timeline", type=Path)
     for cmd in (csv_cmd, video, audit, cut):
         cmd.add_argument("-o", "--output", type=Path, required=cmd is cut, help="new file (JSON defaults to stdout)")
-    args = parser.parse_args(argv)
+    args = parser.parse_args((sys.argv[1:] if argv is None else argv) or ["--help"])
     try:
+        if args.action == "preview":
+            preview(args.video, read(args.timeline))
+            return
         if args.output is not None and args.output.exists():
             raise ValueError(f"{args.output} already exists. Choose a new filename.")
         if args.action == "clip":
@@ -387,23 +455,22 @@ def main(argv=None):
                 raise ValueError("--every must be at least one")
             clock = frame_clock(args.video)
             n = len(range(0, len(clock)-1, args.every))
-            print(f"{clock[-1]:.3f}s footage, {n} requests to the Roboflow cloud.", file=sys.stderr)
             if not args.cloud:
-                raise ValueError("dry run only. To send frames and authorize API usage, add --cloud.")
-            key = os.getenv("ROBOFLOW_API_KEY")
-            if not key:
-                raise ValueError("set ROBOFLOW_API_KEY in your environment first")
-            predict = partial(request_predictions, workspace=args.workspace, workflow=args.workflow, key=key)
-            samples = video_samples(args.video, clock, args.every, predict)
-            data = build(samples, args.title or args.video.stem, args.smooth)
-            data.update(source="video", every=args.every, workspace=args.workspace, workflow=args.workflow)
+                data = dict(dry_run=True, duration=clock[-1], frames=len(clock)-1,
+                            every=args.every, estimated_requests=n, requests_sent=0)
+            else:
+                config = CloudConfig.from_env()
+                print(f"{clock[-1]:.3f}s footage, {n} requests to the Roboflow cloud.", file=sys.stderr)
+                samples = video_samples(args.video, clock, args.every, config.predict)
+                data = build(samples, args.title or args.video.stem, args.smooth)
+                data.update(source="video", every=args.every, workspace=config.workspace, workflow=config.workflow)
         serialized = json.dumps(data, indent=2, allow_nan=False)
         if args.output:
             with args.output.open("x", encoding="utf-8") as f:
                 print(serialized, file=f)
         else:
             print(serialized)
-    except (ValueError, OSError, csv.Error, subprocess.CalledProcessError) as e:
+    except (ValueError, OSError, csv.Error, subprocess.SubprocessError) as e:
         parser.error(str(e))
 
 

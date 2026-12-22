@@ -1,9 +1,12 @@
+import {canRender,renderClips} from './clip.mjs'
+import {scanVideo,eligible,reviewed} from './scan.mjs'
+import {cacheMedia,recallMedia,forgetMedia} from './storage.mjs'
 import {segmentAt,splitAt,editAt} from './review.mjs'
-import {parseTimeline,toCSV,clipsCSV} from './io.mjs'
+import {parseTimeline,toCSV,clipsCSV} from './io.mjs?v=data1'
 import {compare} from './metrics.mjs'
-import {icon} from './icons.mjs?v=glass2'
-import {setupDashboard} from './dashboard.mjs?v=glass2'
-import {setupTimeline} from './timeline.mjs?v=glass2'
+import {icon} from './icons.mjs?v=data1'
+import {initials,setupDashboard} from './dashboard.mjs?v=data1'
+import {setupTimeline} from './timeline.mjs?v=data1'
 
 const $=id=>document.getElementById(id)
 const v=$('video'), modal=$('modal'), stage=$('viewport'), list=$('list')
@@ -20,28 +23,13 @@ function clock(x,decimal=false){
 }
 const option=(id,img,title,desc)=>`<button id="${id}" class="option">${icon(img)}<span>${esc(title)}<span class="hint">${esc(desc)}</span></span></button>`
 const select=(id,opts,value)=>`<div class="select"><select id="${id}">${Object.entries(opts).map(([key,name])=>`<option value="${key}" ${key===value?'selected':''}>${name}</option>`).join('')}</select></div>`
-const rounds=[
- [[0,1,96],[26,6,92],[42,3,95],[68,4,74],[77,8,98],[115,2,91],[139,7,88],[169,4,78],[177,5,97],[216,6,93],[235,3,90],[278,1,97]],
- [[0,5,97],[53,2,91],[71,7,90],[107,4,74],[114,1,97],[150,6,94],[183,3,89],[206,4,72],[216,8,99],[275,2,91]],
- [[0,8,98],[42,6,94],[58,3,93],[98,4,78],[115,5,95],[156,2,94],[191,7,87],[230,4,79],[242,1,96]]
-]
-function demo(n){
- const data=rounds[n-1]
- const segments=data.map(([start,pic,score],i)=>{
-   const state=['','standing','clinch','ground','scramble','standing','clinch','ground','standing'][pic]
-   return {start,end:data[i+1]?.[0]??300,state,pic,reviewed:n===1&&![2,3,7].includes(i),confidence:score/100,control:pic===7?'blue':pic===3||pic===2?'red':undefined}
- })
- return {id:'demo'+n,title:'Rivers vs Kovac',duration:300,kind:'demo',round:n,segments}
-}
-const projects=rounds.map((_,i)=>demo(i+1))
-const urls=new Map(), thumbnails=new Map(), histories=new Map()
-let project=projects[0], t=0, current=-1, filter='', condition='', playing=false,rate=1,last=0,raf,stopAt=null,toastTimer,storageOK=true,frames=[],server=null
-const key='fightcut.projects.1'
-let sampleFailed=false,retainedSample=null,originalReplay
-const seg=()=>project.segments[current]
+const projects=[],urls=new Map(),thumbnails=new Map(),histories=new Map(),replays=new Map()
+let project=null,t=0,current=-1,filter='',condition='',playing=false,rate=1,last=0,raf,stopAt=null,toastTimer,storageOK=true,server=null
+const key='fightcut.projects.2'
+const seg=()=>project?.segments[current]
 const totalSaved=()=>projects.reduce((count,p)=>count+p.segments.filter(s=>s.saved).length,0)
-const isVideo=()=>urls.has(project.id)
-const demoImage=pic=>pic===1?'standing.webp':pic===3?'ground.webp':'stills/'+pic+'.jpg?v=glass2'
+const isVideo=()=>!!project&&urls.has(project.id)
+const group=p=>p?.group?projects.filter(item=>item.group===p.group).sort((a,b)=>a.round-b.round):[]
 const storageMessage=()=>storageOK?'Edits saved in this browser':'Session only · Export your edits before closing'
 const status=()=>{$('settings').title='Settings · '+storageMessage()}
 const readPref=k=>{try{return localStorage.getItem('fightcut.'+k)}catch{return null}}
@@ -56,50 +44,85 @@ function message(s){
  toastTimer=setTimeout(()=>$('toast').hidden=true,3100)
 }
 function store(){
- // Keep saved replay edits even while the example CSV is loading or offline.
- const data=retainedSample&&!projects.some(p=>p.id==='sample')?[...projects,retainedSample]:projects
- try{localStorage.setItem(key,JSON.stringify(data));storageOK=true}
+ try{localStorage.setItem(key,JSON.stringify(projects));storageOK=true}
  catch{if(storageOK)message('Storage unavailable. Export your edits before closing.');storageOK=false}
  status()
 }
 function restore(){
- try{
-  const saved=JSON.parse(localStorage.getItem(key)||'[]')
-  for(const record of saved){
-    if(record.id==='sample'){retainedSample=record;continue}
-    const p=parseTimeline(JSON.stringify(record))
-    if(!/^(demo[123]|sample|local-[a-z0-9-]+)$/.test(record.id))continue
-    const original=projects.find(x=>x.id===record.id)
-    if(original){
-      if(original.kind==='demo'){
-        p.segments.forEach((s,i)=>s.pic=Number(record.segments[i].pic)||1)
-        // Only upgrade the original, untouched demo. Explicit edits always win.
-        if(original.id==='demo1'&&p.segments.length===original.segments.length&&p.segments.every((s,i)=>{
-          const fresh=original.segments[i]
-          return s.reviewed==null&&!s.saved&&!s.notes&&['start','end','pic','state','control','confidence'].every(k=>s[k]===fresh[k])
-        }))continue
-      }
-      original.segments=p.segments
-    }else if(record.id.startsWith('local-'))projects.push({...p,id:record.id,kind:'local',filename:record.filename||'',source:record.source||'Timeline'})
-  }
- }catch{storageOK=false}
+ const old=readPref('projects.1')
+ let saved
+ try{saved=JSON.parse(localStorage.getItem(key)??old??'[]')}catch{storageOK=false;return}
+ if(!Array.isArray(saved))return
+ for(const record of saved){
+   if(!/^local-[a-z0-9-]+$/.test(record?.id)||projects.some(p=>p.id===record.id))continue
+   try{
+     const data=parseTimeline(JSON.stringify(record))
+     const p={...data,id:record.id,kind:'local',cached:!!record.cached}
+     for(const k of ['red','blue','division','filename','source','group','method']){
+       if(typeof record[k]==='string')p[k]=record[k]
+     }
+     if(Number.isSafeInteger(record.round)&&record.round>0)p.round=record.round
+     if(Number.isFinite(record.fps)&&record.fps>0){
+       p.fps=record.fps
+       if(record.recorded)p.recorded=true
+     }
+     projects.push(p)
+   }catch{message('A damaged project could not be restored. Your other projects are intact.')}
+ }
  status()
 }
-async function loadSample(){
+async function restoreMedia(p){
+ if(!p.cached&&!p.recorded)return
+ try{
+   const stored=p.cached?await recallMedia(p.id):null
+   if(!projects.includes(p))return
+   if(stored?.file&&!urls.has(p.id)){
+     const url=URL.createObjectURL(stored.file)
+     urls.set(p.id,url)
+     metadata(url).then(probe=>makeThumbs(p,probe)).catch(()=>{})
+   }
+   if(p.fps&&stored?.frames?.length)replays.set(p.id,stored.frames)
+   if(p.recorded&&!replays.has(p.id)){
+     const frames=[]
+     const raw=await recordedCSV()
+     const source=parseTimeline(raw,p.fps,frame=>frames.push(frame))
+     if(source.duration===p.duration)replays.set(p.id,frames)
+   }
+   if(p.cached&&!urls.has(p.id)&&!replays.has(p.id))throw Error()
+ }catch{message('Reattach the source in Fight library. Your timeline is still available.')}
+}
+async function recordedCSV(){
  const response=await fetch('./sample.csv')
- if(!response.ok)throw Error('Could not load the tracking example.')
- const raw=await response.text()
- const data=parseTimeline(raw,30)
- originalReplay=structuredClone(data)
- frames=raw.trim().split(/\r?\n/).slice(1).map(row=>{
-   const a=JSON.parse(row.slice(1,row.lastIndexOf('",')).replaceAll('""','"'))
-   return a.predictions.map(d=>({name:d.class,score:d.confidence,x:(d.x-d.width/2)/a.image.width,y:(d.y-d.height/2)/a.image.height,w:d.width/a.image.width,h:d.height/a.image.height}))
- })
- if(retainedSample)try{
-   const prior=parseTimeline(JSON.stringify(retainedSample))
-   if(prior.duration===data.duration)data.segments=prior.segments
- }catch{message('The saved example could not be restored.')}
- projects.push({...data,title:'Test video switch',id:'sample',kind:'sample'})
+ if(!response.ok)throw Error('Recorded predictions are unavailable. Import a CSV from your device.')
+ return response.text()
+}
+function recorded(){
+ dialog('Recorded detections','<p>Replay the repository’s saved Roboflow boxes. This file has no timestamps or video. Enter the number of prediction rows per second to set the time scale.</p><label>Rows per second<input type="number" min="0.001" step="any" id="recordRate" required></label><p class="err" id="error"></p><button class="primary" id="openRecorded">Open replay</button>')
+ $('recordRate').value=readPref('recordRate')||''
+ $('openRecorded').onclick=async e=>{
+   const btn=e.currentTarget, fps=$('recordRate').valueAsNumber
+   if(!(fps>0))return error('Enter a positive rate for these recorded predictions.')
+   btn.disabled=true
+   try{
+     const previous=projects.find(p=>p.recorded&&p.fps===fps)
+     if(previous&&replays.has(previous.id)){close();openProject(previous);return}
+     const frames=[]
+     const data=parseTimeline(await recordedCSV(),fps,frame=>frames.push(frame))
+     if(!btn.isConnected||!modal.open)return
+     const p=previous||{...data,id:'local-'+crypto.randomUUID(),kind:'local',recorded:true,fps,source:'Recorded predictions',title:'Detection replay · '+fps+' rows/s'}
+     if(!previous)projects.push(p)
+     replays.set(p.id,frames)
+     setPref('recordRate',fps);store();close();openProject(p)
+   }catch(err){if(btn.isConnected){btn.disabled=false;error(err.message)}}
+ }
+}
+function blank(){
+ pause();project=null;current=-1;t=0
+ v.removeAttribute('src');v.load()
+ stage.classList.remove('big')
+ document.body.classList.add('empty-studio')
+ setPref('current','')
+ hub.show()
 }
 function dialog(title,html){
  hub.results(false)
@@ -115,19 +138,20 @@ function draw(canvas,time,p,thumb=false){
  ctx.fillStyle='#0c121a';ctx.fillRect(0,0,w,h);ctx.lineWidth=1;ctx.strokeStyle='#ffffff0e'
  for(let x=0;x<w;x+=w/22)ctx.strokeRect(x,0,w/22,h)
  for(let y=0;y<h;y+=h/12)ctx.strokeRect(0,y,w,h/12)
- if(p.kind!=='sample'){
+ const frames=replays.get(p.id)
+ if(!frames?.length||!(p.fps>0)){
    const s=p.segments.find(a=>a.start<=time&&time<a.end)||p.segments.at(-1)
    ctx.textAlign='center';ctx.fillStyle=colors[s.state];ctx.font='700 '+(w*.05)+'px DM,sans-serif';ctx.fillText(names[s.state].toUpperCase(),w/2,h*.47)
    if(!thumb){ctx.font='26px DM,sans-serif';ctx.fillStyle='#b3bdcb';ctx.fillText('Timeline only  ·  Attach footage in Library',w/2,h*.57)}return
  }
- const i=Math.min(frames.length-1,Math.floor(time*30))
- const width=h*3024/1892,labels=[]
+ const i=Math.min(frames.length-1,Math.floor(time*p.fps))
+ const aspect=frames[i].aspect||w/h,width=Math.min(w,h*aspect),height=width/aspect,labels=[]
  ctx.textAlign='left'
- for(const d of frames[i]||[]){
-   const c=d.name.includes('Standing')?colors.standing:d.name.includes('Ground')?colors.ground:d.name.includes('Clinch')?colors.clinch:'#abb4c0'
-   const x=(w-width)/2+d.x*width,y=d.y*h
-   ctx.fillStyle=c+'1c';ctx.fillRect(x,y,d.w*width,d.h*h)
-   ctx.lineWidth=thumb?7:3;ctx.strokeStyle=c;ctx.strokeRect(x,y,d.w*width,d.h*h)
+ for(const d of frames[i].boxes){
+   const c=colors[d.state]||'#abb4c0'
+   const x=(w-width)/2+d.x*width,y=(h-height)/2+d.y*height
+   ctx.fillStyle=c+'1c';ctx.fillRect(x,y,d.w*width,d.h*height)
+   ctx.lineWidth=thumb?7:3;ctx.strokeStyle=c;ctx.strokeRect(x,y,d.w*width,d.h*height)
    if(!thumb){
      ctx.font='700 19px DM,sans-serif'
      const label=d.name.split(' ')[0]+'  '+pct(d.score)
@@ -149,19 +173,19 @@ function draw(canvas,time,p,thumb=false){
 }
 function thumb(s,p){
  const src=thumbnails.get(p.id)?.get(s.start)
- if(src||s.pic)return `<span class="thumb"><img alt="" src="${src||demoImage(s.pic)}"></span>`
- if(p.kind==='sample')return `<canvas class="thumb" width="330" height="186" data-frame="${s.start}"></canvas>`
+ if(src)return `<span class="thumb"><img alt="" src="${src}"></span>`
+ if(replays.has(p.id))return `<canvas class="thumb" width="330" height="186" data-frame="${s.start}"></canvas>`
  return `<span class="thumb" style="--c:${colors[s.state]}">${icon('film')}</span>`
 }
 function paintThumbs(container,p){container.querySelectorAll('canvas[data-frame]').forEach(el=>draw(el,Number(el.dataset.frame),p,true))}
 function row(p,s,i){
  const short=p.duration<60||s.end-s.start<1||!Number.isInteger(s.start)||!Number.isInteger(s.end)
- const note=[s.control&&p.kind!=='demo'? (s.control==='red'?'Red':'Blue')+' control':'',s.notes||''].filter(Boolean).join(' · ')
+ const note=[s.control? (s.control==='red'?'Red':'Blue')+' control':'',s.notes||''].filter(Boolean).join(' · ')
  return `<div role="listitem" class="row ${project===p&&i===current?'current':''}" data-idx="${i}">
    <button class="jump" title="Jump to ${clock(s.start,true)}">${thumb(s,p)}
    <span class="meta"><span class="label">${dot(s.state)}${names[s.state]}</span><small>${clock(s.start,short)} – ${clock(s.end,short)}</small>
    ${note?`<span class="note" title="${esc(note)}">${esc(note)}</span>`:''}</span></button>
-   <span class="score ${s.confidence!=null&&s.confidence<.8?'warn':''}" title="${s.reviewed?'Reviewed':p.kind==='demo'?'Illustrative confidence':'Model confidence'}">${s.reviewed?icon('check'):pct(s.confidence)}</span>
+   <span class="score ${s.confidence!=null&&s.confidence<.8?'warn':''}" title="${s.reviewed?'Reviewed':p.method==='local'?'Similarity score':'Model confidence'}">${s.reviewed?icon('check'):pct(s.confidence)}</span>
    <button class="bookmark ${s.saved?'on':''}" aria-pressed="${!!s.saved}" aria-label="${s.saved?'Unsave':'Save'} clip at ${clock(s.start,true)}" title="${s.saved?'Remove from saved clips':'Save clip'}">${icon('bookmark')}</button>
  </div>`
 }
@@ -192,7 +216,7 @@ function showRow(){
  const a=el.getBoundingClientRect(),b=list.getBoundingClientRect()
  if(a.bottom>b.bottom||a.top<b.top)list.scrollTop+=a.top-b.top-(b.height-a.height)/2
 }
-let hub,timeline,cover=false
+let hub,timeline
 function update(x,force=false){
  t=clamp(x,0,project.duration)
  $('elapsed').textContent=clock(t,project.duration<60||(!playing&&!Number.isInteger(t)))
@@ -202,7 +226,6 @@ function update(x,force=false){
  if(lo!==current||force){
    current=lo
    const s=seg()
-   if(s.pic)$('still').src=cover&&hub.home()?'standing.webp':demoImage(s.pic)
    hub.selection()
    list.querySelector('.current')?.classList.remove('current')
    list.querySelector('[data-idx="'+lo+'"]')?.classList.add('current')
@@ -216,6 +239,7 @@ function segmentCount(p){
  return n+' segment'+(n===1?'':'s')
 }
 function redraw(){
+ if(!project)return
  renderList()
  update(t,true)
  hub.panel()
@@ -225,11 +249,11 @@ function redraw(){
 function openProject(p,start=0,enter=true){
  pause()
  project=p;current=-1;t=clamp(start,0,p.duration);resetSearch()
- const demoMode=p.kind==='demo'
- cover=demoMode&&p.round===1&&t===42&&!enter
- $('roundBox').hidden=!demoMode
+ cover(p)
+ document.body.classList.remove('empty-studio')
+ $('roundBox').hidden=true
  $('seek').max=p.duration;$('length').textContent=clock(p.duration,p.duration<60)
- $('still').hidden=!demoMode;$('visual').hidden=isVideo()||demoMode
+ $('visual').hidden=isVideo()
  v.hidden=$('sound').hidden=!isVideo()
  if(isVideo()){
    if(v.src!==urls.get(p.id))v.src=urls.get(p.id)
@@ -248,8 +272,7 @@ function seek(x){
  stopAt=null
  const dest=clamp(x,0,project.duration)
  if(isVideo())v.currentTime=dest
- const force=cover;cover=false
- update(dest,force);last=performance.now()
+ update(dest);last=performance.now()
 }
 function tick(now){
  if(!playing)return
@@ -262,7 +285,6 @@ function tick(now){
  update(time);raf=requestAnimationFrame(tick)
 }
 function play(end=null){
- if(cover){cover=false;update(t,true)}
  if(t>=project.duration-.000001&&!end)seek(0)
  playing=true;stopAt=end
  $('play').innerHTML=icon('pause');$('play').ariaLabel='Pause'
@@ -289,14 +311,14 @@ async function full(){
 }
 function before(p=project){
  const stack=histories.get(p.id)||[]
- stack.push(structuredClone(p.segments));if(stack.length>30)stack.shift()
+ stack.push({segments:structuredClone(p.segments),method:p.method});if(stack.length>30)stack.shift()
  histories.set(p.id,stack)
 }
 function changed(){store();redraw();remember()}
 function undo(){
  const stack=histories.get(project.id)
  if(!stack?.length)return
- project.segments=stack.pop();changed();message('Last change undone')
+ Object.assign(project,stack.pop());changed();message('Last change undone')
 }
 function bookmark(p=project,i=current){
  before(p);const s=p.segments[i];s.saved=!s.saved;changed()
@@ -374,63 +396,95 @@ function saved(){
 }
 function titleOf(p){return p.title+(p.round?' · Round '+p.round:'')}
 function library(){
- const others=projects.filter(p=>p.kind==='local')
- const sample=projects.find(p=>p.id==='sample')
- dialog('Library',`<h3>Included projects</h3>
- ${option('demo','film','Rivers vs Kovac','Three illustrated rounds · Fictional example')}
- ${sample?option('sample','wave','Test video switch','675 saved Roboflow frames · Detection replay · 22.5s'):'<p id="sampleState">'+(sampleFailed?'Detection replay unavailable. Import a predictions CSV to start a new replay.':'Loading the detection replay…')+'</p>'}
- ${others.length?'<h3>My projects</h3>':''}
- ${others.map(p=>option(p.id,'doc',p.title,clock(p.duration,true)+' · '+segmentCount(p)+' · '+(urls.has(p.id)?'Video attached':'Timeline only'))).join('')}
- ${project.kind!=='demo'?`<h3>Current project</h3><p>${esc(project.title)}</p><button id="attach" class="secondary">${icon('film')} ${isVideo()?'Replace':'Attach'} matching video</button>`:''}
- ${project.kind==='local'?'<button class="danger" id="remove">Remove current project</button>':'<button id="restore">Reset current example</button>'}
- <button id="add" class="primary">${icon('upload')} Import footage or timeline</button>
- <p>Timelines stay in this browser. Reattach the same video after reloading. Export a copy to keep your edits.</p>`)
- $('demo').onclick=()=>{close();openProject(projects[0],42)}
- if(sample)$('sample').onclick=()=>{close();openProject(sample)}
- for(const p of others)$(p.id).onclick=()=>{close();openProject(p)}
- if($('attach'))$('attach').onclick=()=>importData(project)
+ dialog('Fight library','<button id="add" class="primary">'+icon('upload')+' Import footage or timeline</button>'+
+   (projects.length?'<h3>My projects</h3>':'')+
+   projects.map(p=>option(p.id,urls.has(p.id)?'film':'doc',titleOf(p),clock(p.duration,true)+' · '+segmentCount(p)+' · '+(urls.has(p.id)?'Video attached':replays.has(p.id)?'Detection replay':'Timeline only'))).join('')+
+   (project?'<h3>Current project</h3><p>'+esc(titleOf(project))+'</p><button id="details" class="secondary">Edit fight details</button>'+
+   '<button id="attach" class="secondary">'+icon('film')+(isVideo()?'Replace':'Attach')+' matching video</button>'+
+   '<button class="danger" id="remove">Remove current project</button>':'')+
+   option('replay','wave','Open recorded detections','Replay saved predictions from the source CSV')+
+   '<p>Edits are stored in this browser. Export a copy before clearing browser data.</p>')
+ for(const p of projects)$(p.id).onclick=()=>{close();openProject(p,p===project?t:0)}
+ $('replay').onclick=recorded
  $('add').onclick=()=>importData()
- if($('remove'))$('remove').onclick=()=>{
-   dialog('Remove project?',`<p>This removes the timeline and bookmarks for <strong>${esc(project.title)}</strong> from this browser. Your original video file stays on your device.</p><div class="controls"><button id="cancel">Cancel</button><button id="confirm" class="secondary danger">Remove</button></div>`)
+ if(!project)return
+ $('details').onclick=fightDetails
+ $('attach').onclick=()=>importData(project)
+ $('remove').onclick=()=>{
+   const target=project
+   dialog('Remove project?','<p>Remove the edits, bookmarks and any cached copy of '+esc(titleOf(target))+' from this browser? Your original file stays on your device.</p><div class="controls"><button id="cancel">Cancel</button><button id="confirm" class="secondary danger">Remove</button></div><p class="err" id="error"></p>')
    $('cancel').onclick=library
-   $('confirm').onclick=()=>{
-      const target=project
-      projects.splice(projects.indexOf(target),1);histories.delete(target.id);close();openProject(projects[0],42)
+   $('confirm').onclick=async e=>{
+      e.currentTarget.disabled=true
+      if(target.cached)try{await forgetMedia(target.id)}catch{return error('Browser storage is unavailable. Try again.')}
+      projects.splice(projects.indexOf(target),1);histories.delete(target.id);refs.delete(target.id)
+      if(target===project){
+        close()
+        if(projects.length)openProject(projects[0],0,false)
+        else blank()
+      }
       if(urls.has(target.id))URL.revokeObjectURL(urls.get(target.id))
-      urls.delete(target.id);thumbnails.delete(target.id);store()
+      urls.delete(target.id);thumbnails.delete(target.id);replays.delete(target.id);store()
    }
  }
- if($('restore'))$('restore').onclick=()=>{
-   const fresh=project.kind==='sample'?structuredClone(originalReplay):demo(project.round)
-   before();project.segments=fresh.segments;close();resetSearch();changed();message('Example restored. Use Undo to reverse.')
+}
+function fightDetails(){
+ const p=project
+ dialog('Fight details','<label>Project name<input id="projectName" maxlength="100" value="'+esc(p.title)+'"></label>'+
+   '<div class="compact">'+['red','blue'].map(k=>'<label>'+(k==='red'?'Red':'Blue')+' corner<input id="'+k+'" maxlength="48" value="'+esc(p[k])+'"></label>').join('')+'</div>'+
+   '<label>Weight class<input id="division" maxlength="48" value="'+esc(p.division)+'"></label>'+
+   '<p>Fighter details apply to all linked rounds. Each round keeps its own video, timeline and bookmarks.</p>'+
+   '<div class="controls"><button id="addRound" class="secondary">Add round</button><button id="detailsSave" class="primary">Save details</button></div><p class="err" id="error"></p>')
+ function save(){
+   const title=$('projectName').value.trim()
+   if(!title){error('Enter a project name.');return false}
+   for(const r of [p,...group(p)]){
+     r.title=title
+     for(const field of ['red','blue','division'])r[field]=$(field).value.trim()
+   }
+   store();redraw();return true
  }
+ $('detailsSave').onclick=()=>{if(save())close()}
+ $('addRound').onclick=()=>{if(save())importData(null,p)}
 }
 function download(file,type,content){
- const a=document.createElement('a'),href=URL.createObjectURL(new Blob([content],{type}))
+ const a=document.createElement('a'),href=URL.createObjectURL(content instanceof Blob?content:new Blob([content],{type}))
  a.href=href;a.download=file;document.body.append(a);a.click();a.remove()
  setTimeout(()=>URL.revokeObjectURL(href),60000);close()
 }
 function exportData(){
- const data={title:titleOf(project),duration:project.duration,source:project.kind==='demo'?'Fictional illustrated example':project.kind==='sample'?'testVideoSwitch.csv at assumed 30 fps':project.source,
-   segments:project.segments.map(({pic,...s})=>s)}
- const filename=(data.title.replace(/[^a-z0-9_-]+/gi,'-').slice(0,80)||'fightcut')
- const prefix=project.kind==='demo'?'example-':''
- dialog('Export timeline',`<p><strong>${esc(data.title)}</strong><br>${segmentCount(data)} · ${clock(data.duration,true)}</p>
- ${option('json','doc','Timeline JSON','Reopen in Fightcut or evaluate against human labels')}
- ${option('csv','grid','Timeline CSV','Timecodes, positions, notes and review status')}
- ${option('edl','cut','Edit decision list','CMX 3600 · Video only · 30 fps, non-drop frame')}
- ${project.kind!=='demo'?option('command','film','Cut this segment to MP4','Get the local FFmpeg command for the selected clip'):''}
- <p>${project.kind==='demo'?'This is a fictional example with illustrated stills and simulated scores.':'Timeline exports contain metadata. Source video remains on your device.'}</p>`)
- $('json').onclick=()=>download(prefix+filename+'.json','application/json',JSON.stringify(data,null,2))
- $('csv').onclick=()=>download(prefix+filename+'.csv','text/csv',toCSV(data))
+ const data={title:titleOf(project),duration:project.duration,source:project.source,red:project.red,blue:project.blue,division:project.division,round:project.round,
+   method:project.method,segments:project.segments}
+ const filename=data.title.replace(/[^a-z0-9_-]+/gi,'-').slice(0,80)||'fightcut'
+ const bookmarked=project.segments.filter(s=>s.saved)
+ const local=isVideo()&&canRender()
+ dialog('Export timeline','<p><strong>'+esc(data.title)+'</strong><br>'+segmentCount(data)+' · '+clock(data.duration,true)+'</p>'+
+ (local?option('render','film','Download current clip',clock(seg().start,true)+' – '+clock(seg().end,true))+
+   (bookmarked.length?option('reel','library','Download highlight reel',bookmarked.length+' saved from this video in timeline order'):'')+
+   '<p class="hint">Browser recording runs in real time. Keep this tab open. For frame-accurate cuts use FFmpeg.</p>':'')+
+ option('json','doc','Timeline JSON','Reopen in Fightcut or compare against a reference')+
+ option('csv','grid','Timeline CSV','Timecodes, positions, notes and review status')+
+ option('edl','cut','Edit decision list','CMX 3600 · Choose a non-drop frame rate')+
+ option('command','film','Cut this segment to MP4','Get a local FFmpeg command for the matching video'))
+ if(local){
+   $('render').onclick=()=>render([seg()],filename+'-clip')
+   if(bookmarked.length)$('reel').onclick=()=>render(bookmarked,filename+'-reel')
+ }
+ $('json').onclick=()=>download(filename+'.json','application/json',JSON.stringify({...data,title:project.title},null,2))
+ $('csv').onclick=()=>download(filename+'.csv','text/csv',toCSV(data))
  $('edl').onclick=()=>{
-   function tc(x){const f=Math.round(x*30);return [Math.floor(f/108000),Math.floor(f/1800)%60,Math.floor(f/30)%60,f%30].map(pad).join(':')}
-   const text=['TITLE: '+prefix+filename,'FCM: NON-DROP FRAME','']
+   dialog('Edit decision list','<label>Project frame rate (non-drop)'+select('exportRate',{'24':'24 fps','25':'25 fps','30':'30 fps','50':'50 fps','60':'60 fps'},readPref('exportRate'))+'</label><p>Use the integer time base of your editing sequence. Record time starts at one hour.</p><button id="getEdl" class="primary">Download EDL</button>')
+   $('getEdl').onclick=()=>{
+   const fps=Number($('exportRate').value)
+   setPref('exportRate',fps)
+   function tc(x){const f=Math.round(x*fps);return [Math.floor(f/(3600*fps)),Math.floor(f/(60*fps))%60,Math.floor(f/fps)%60,f%fps].map(pad).join(':')}
+   const text=['TITLE: '+filename,'FCM: NON-DROP FRAME','']
    for(const [i,s] of data.segments.entries()){
     if(tc(s.end)===tc(s.start)||i>=999){message('Choose JSON for subframe cuts or lists over 999 segments.');close();return}
     text.push(`${String(i+1).padStart(3,'0')}  AX       V     C        ${tc(s.start)} ${tc(s.end)} ${tc(s.start+3600)} ${tc(s.end+3600)}`,'* LOC: '+names[s.state].toUpperCase(),'')
    }
-   download(prefix+filename+'.edl','text/plain',text.join('\r\n'))
+   download(filename+'.edl','text/plain',text.join('\r\n'))
+   }
  }
  if($('command'))$('command').onclick=()=>{
    dialog('Cut this segment',`<p>Use FFmpeg on your computer with the matching video named <strong>source.mp4</strong>. This exports segment ${current+1} with audio if present.</p>
@@ -438,12 +492,68 @@ function exportData(){
    $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(document.querySelector('#inner code').textContent);$('copy').textContent='Copied'}catch{$('copy').textContent='Select the command to copy it'}}
  }
 }
+function job(title,description){
+ const ctrl=new AbortController()
+ dialog(title,'<p>'+esc(description)+'</p><progress max="1" value="0" id="completion"></progress><p id="jobInfo" aria-live="polite"></p><button class="secondary" id="cancel">Cancel</button>')
+ const box=$('completion'),info=$('jobInfo')
+ modal.addEventListener('close',()=>ctrl.abort(),{once:true})
+ $('cancel').onclick=()=>{ctrl.abort();close()}
+ return {
+   signal:ctrl.signal,
+   active:()=>!ctrl.signal.aborted&&box.isConnected&&modal.open,
+   progress:value=>{box.value=value;info.textContent=pct(value)}
+ }
+}
+async function render(segments,filename){
+ const task=job('Rendering video','Keep this tab in the foreground until the download starts.')
+ try{
+   const {blob,extension}=await renderClips({url:urls.get(project.id),segments,signal:task.signal,progress:task.progress})
+   if(task.active())download(filename+'.'+extension,blob.type,blob)
+ }catch(err){
+   if(task.active())dialog('Could not export video','<p>'+esc(err.message)+'</p><p>Use the FFmpeg export for this source.</p>')
+ }
+}
+function analyze(){
+ if(!isVideo())return importData(project)
+ const training=projects.filter(p=>urls.has(p.id)&&new Set(p.segments.filter(reviewed).map(s=>s.state)).size>=2)
+ const available=project.segments.filter(eligible)
+ const options=training.map(p=>'<option value="'+p.id+'" '+(p===project?'selected':'')+'>'+esc(titleOf(p))+'</option>').join('')
+ dialog('Analyze video','<p>Find visual changes in unlabeled footage. Cuts, notes, bookmarks and existing labels are protected.</p>'+
+   (options?'<label>Use reviewed positions from<div class="select"><select id="training">'+options+'</select></div></label>':'')+
+   '<p class="hint">Position suggestions need two or more different reviewed positions from a video. Match the camera angle. Similarity scores measure resemblance to your examples. Uncertain frames stay unlabeled.</p>'+
+   '<label>Frames per second to scan<input type="number" id="scanRate" min="0.1" max="30" step="any" value="'+esc(readPref('scanRate')||5)+'"></label>'+
+   (available.length?'<div class="controls"><button id="cuts" class="secondary">Find visual cuts</button>'+(options?'<button id="suggest" class="primary">Suggest positions</button>':'')+'</div>':'<p>There are no unreviewed, unlabeled intervals without notes or bookmarks.</p>')+
+   '<p class="err" id="error"></p>')
+ async function run(labels){
+   const rate=$('scanRate').valueAsNumber
+   if(!(rate>=.1&&rate<=30))return error('Use a sampling rate from 0.1 to 30.')
+   const source=labels&&training.find(p=>p.id===$('training').value)
+   const target=project
+   const task=job(labels?'Comparing frames':'Looking for cuts','Scanning the video on this device.')
+   try{
+     const segments=await scanVideo({url:urls.get(target.id),rows:target.segments,rate,training:source?{url:urls.get(source.id),rows:source.segments}:null,signal:task.signal,progress:task.progress})
+     if(!task.active()||target!==project)return
+     setPref('scanRate',rate)
+     const cuts=segments.length-project.segments.length
+     const matches=segments.filter(s=>!project.segments.includes(s)&&s.state!=='unknown')
+     if(!cuts&&!matches.length){dialog('Scan complete','<p>'+(labels?'No close visual matches. Try more reviewed examples from this camera.':'No abrupt visual cuts detected at this sampling rate.')+'</p>');return}
+     before()
+     if(labels)target.method='local'
+     target.segments=segments
+     changed();close()
+     if(matches.length){seek(matches[0].start);message(matches.length+' suggestions ready to review')}
+     else message(cuts+' visual cuts added')
+   }catch(err){if(task.active())dialog('Scan stopped','<p>'+esc(err.message)+'</p>')}
+ }
+ if($('cuts'))$('cuts').onclick=()=>run(false)
+ if($('suggest'))$('suggest').onclick=()=>run(true)
+}
 function metadata(url){
  return new Promise((resolve,reject)=>{
    const probe=document.createElement('video')
    probe.preload='metadata';probe.muted=true;probe.playsInline=true
    const fail=()=>reject(Error('Unreadable duration or codec. Try a browser-compatible H.264 MP4.'))
-   probe.onloadedmetadata=()=>Number.isFinite(probe.duration)&&probe.duration>0?resolve(probe):fail()
+   probe.onloadedmetadata=()=>Number.isFinite(probe.duration)&&probe.duration>0&&probe.videoWidth&&probe.videoHeight?resolve(probe):fail()
    probe.onerror=fail;probe.src=url
  })
 }
@@ -463,41 +573,74 @@ async function makeThumbs(p,probe){
    if(project===p){
     const i=p.segments.indexOf(s)
     const el=list.querySelector(`[data-idx="${i}"] .thumb`)
-   if(el)el.outerHTML=thumb(s,p)
+    if(el)el.outerHTML=thumb(s,p)
+    if(!i)cover(p)
    }
  }
  probe.removeAttribute('src');probe.load()
 }
-function importData(attach=null){
+function cover(p){
+ const first=thumbnails.get(p.id)?.get(0)
+ const card=$('projectCard')
+ card.querySelector('i').hidden=!!first
+ card.querySelector('img')?.remove()
+ if(first){
+   const still=new Image()
+   still.src=first;still.alt=''
+   card.prepend(still)
+ }
+}
+function importData(attach=null,parent=null,dropped=[]){
  const allow=!!server?.enabled&&!attach
- dialog(attach?'Attach matching footage':'Import footage',`<p>${attach?'Select the video for '+esc(attach.title)+'. Expected duration '+attach.duration.toFixed(2)+' seconds.':'Choose a video, a timeline, or both. With video alone you can label positions by hand.'}</p>
- <label>Video<input type="file" id="footage" accept="video/*,.mp4,.mov,.webm"></label>
- ${!attach?`<label>Timeline<input type="file" id="dataFile" accept=".json,.csv"><span class="hint">Roboflow predictions CSV, Fightcut JSON, or CSV with start, end and state.</span></label>
- <label id="fpsBox" hidden>Prediction rows per second<input id="fps" type="number" min=".001" step="any" value="30"><span class="hint">Used only for Roboflow CSV without timestamps.</span></label>
- <label>Project name<input type="text" placeholder="Use file name" maxlength="100" id="name"></label>
- ${allow?'<label class="check"><input id="cloud" type="checkbox">Analyze with Roboflow</label><p class="hint">Cloud analysis sends every sixth frame to Roboflow and may cost money. A 5-minute 30 fps video uses 1,500 requests. Use authorized MP4 or MOV up to 256 MiB and 5 minutes.</p>':'<p class="hint">Files stay on this device. Automatic labeling of new footage requires the local Python app and your own Roboflow key.</p>'}`:''}
- <p class="err" hidden id="error"></p>
- <div class="controls"><button id="cancel">Cancel</button><button id="load" class="primary">${attach?'Attach video':'Open in review'}</button></div>`)
+ const cloudLabel=allow?'<label class="check"><input id="cloud" type="checkbox">Analyze with Roboflow</label><p class="hint">Cloud analysis sends one image per '+server.every+' decoded frames to Roboflow and may cost money. Limit '+Math.floor(server.max_bytes/1048576)+' MiB, '+server.max_seconds+' seconds, '+server.max_frames+' frames.</p>':'<p class="hint">Analyze footage on this device from the timeline. Files stay local.</p>'
+ const title=attach?'Attach matching footage':parent?'Add round':'Import footage'
+ const round=parent?(Math.max(parent.round||1,...group(parent).map(p=>p.round))+1):null
+ dialog(title,'<p>'+(attach?'Select the video for '+esc(titleOf(attach))+'. Expected duration '+attach.duration.toFixed(2)+' seconds.':parent?esc(parent.title)+' · Round '+round:'Choose a video, a timeline, or both.')+'</p>'+
+ '<label>Video<input type="file" id="footage" accept="video/*,.mp4,.mov,.webm"></label>'+
+ (!attach?'<label>Timeline<input type="file" id="dataFile" accept=".json,.csv"><span class="hint">Roboflow predictions, Fightcut JSON or timeline CSV.</span></label>'+
+ '<label id="fpsBox" hidden>Prediction rows per second<input id="fps" type="number" min=".001" step="any"><span class="hint">Required for raw prediction rows. Use the rate at which the model sampled the source.</span></label>'+
+ (!parent?'<label>Project name<input type="text" placeholder="Use file name" maxlength="100" id="name"></label>':'')+
+ cloudLabel:'')+
+ '<label class="check"><input type="checkbox" id="keep" '+(attach?.cached?'checked':'')+'>Keep source in this browser after reload</label>'+
+ '<p class="err" hidden id="error"></p>'+
+ '<div class="controls"><button id="cancel">Cancel</button><button id="load" class="primary">'+(attach?'Attach video':'Open in review')+'</button></div>')
  const ctrl=new AbortController()
  modal.addEventListener('close',()=>ctrl.abort(),{once:true})
- $('cancel').onclick=close
- if(!attach)$('dataFile').onchange=()=>{$('fpsBox').hidden=!$('dataFile').files[0]?.name.match(/\.csv$/i)}
+ $('cancel').onclick=()=>{ctrl.abort();close()}
+ if(!attach)$('dataFile').onchange=async()=>{
+   const file=$('dataFile').files[0]
+   $('fpsBox').hidden=true
+   if(file){
+     const header=(await file.slice(0,1024).text()).trimStart().split(/[\r\n]/)[0]
+     if($('dataFile')?.files[0]===file)$('fpsBox').hidden=!/(^|,)\s*"?predictions"?\s*(,|$)/i.test(header)
+   }
+ }
  if(allow)$('cloud').onchange=()=>{$('load').textContent=$('cloud').checked?'Send samples and analyze':'Open in review'}
+ for(const file of dropped){
+   const target=/\.(json|csv)$/i.test(file.name)?$('dataFile'):$('footage')
+   const transfer=new DataTransfer()
+   transfer.items.add(file);target.files=transfer.files;target.dispatchEvent(new Event('change'))
+ }
  $('load').onclick=async()=>{
   const media=$('footage').files[0], file=$('dataFile')?.files[0], cloud=!!$('cloud')?.checked
+  const keep=$('keep').checked
   const btn=$('load'),label=btn.textContent
-  const title=$('name')?.value.trim()||''
+  const name=$('name')?.value.trim()||''
   if(!media&&!file)return error('Choose a file to continue.')
-  if(cloud&&(!media||file||!/\.(mp4|mov)$/i.test(media.name)||media.size>256*1024*1024))return error('Cloud analysis requires a single MP4 or MOV up to 256 MiB without a timeline.')
+  if(cloud&&(!media||file||!/\.(mp4|mov)$/i.test(media.name)||media.size>server.max_bytes))return error('Cloud analysis requires one supported MP4 or MOV within the size limit and no timeline.')
   if(file?.size>60*1024*1024)return error('Convert CSVs larger than 60 MiB with the Python converter first.')
   btn.disabled=true;btn.textContent='Opening…'
-  let url,probe,data
+  let url,probe,data,info={},frames=[]
+  const fps=$('fps')?.valueAsNumber
   try{
     if(media){url=URL.createObjectURL(media);probe=await metadata(url)}
     if(attach)data=attach
-    else if(file)data=parseTimeline(await file.text(),Number($('fps').value))
-    else if(cloud){
-      if(probe.duration>300.05)throw Error('Choose up to five minutes of video.')
+    else if(file){
+      const text=await file.text()
+      data=parseTimeline(text,fps,frame=>frames.push(frame))
+      if(text.trimStart().startsWith('{'))info=JSON.parse(text)
+    }else if(cloud){
+      if(probe.duration>server.max_seconds||probe.videoWidth*probe.videoHeight>server.max_pixels)throw Error('Source duration or resolution exceeds the server limits.')
       btn.textContent='Analyzing…'
       const response=await fetch('/api/analyze',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Fightcut-Token':server.token},body:media,signal:ctrl.signal})
       const res=await response.json()
@@ -505,22 +648,50 @@ function importData(attach=null){
       data=parseTimeline(JSON.stringify(res))
     }else{
       const duration=+probe.duration.toFixed(6)
+      if(!(duration>0))throw Error('The video is empty.')
       data={duration,segments:[{start:0,end:duration,state:'unknown',confidence:null}]}
     }
-    if(ctrl.signal.aborted)throw Error('Canceled.')
-    if(probe&&Math.abs(data.duration-probe.duration)>.05)throw Error(`The timeline lasts ${data.duration.toFixed(2)}s and the video lasts ${probe.duration.toFixed(2)}s. Check the frame rate or the source edit.`)
-    const p=attach||{...data,id:'local-'+crypto.randomUUID(),kind:'local',title:title||data.title||media.name.replace(/\.[^.]+$/,''),source:cloud?'Roboflow':file?'Imported timeline':'Manual labels'}
-    if(!attach)projects.push(p)
+    ctrl.signal.throwIfAborted()
+    if(probe&&Math.abs(data.duration-probe.duration)>.05)throw Error('The timeline lasts '+data.duration.toFixed(2)+'s and the video lasts '+probe.duration.toFixed(2)+'s. Check the frame rate or source edit.')
+    const original=(media||file).name.replace(/\.[^.]+$/,'')
+    const importedTitle=info.title?.trim()||(!frames.length&&file&&data.title!=='Imported timeline'?data.title:'')
+    const p=attach||{...data,id:'local-'+crypto.randomUUID(),kind:'local',title:parent?.title||name||importedTitle||original,source:cloud?'Roboflow':frames.length?'Imported predictions':file?'Imported timeline':'Manual labels'}
+    if(!attach){
+      for(const k of ['red','blue','division'])if(typeof info[k]==='string')p[k]=info[k].slice(0,48)
+      if(info.method==='local')p.method='local'
+      if(!parent&&Number.isSafeInteger(info.round)&&info.round>0&&info.round<Number.MAX_SAFE_INTEGER){
+        p.round=info.round
+        p.group=p.id
+        const suffix=' · Round '+info.round
+        if(!name&&p.title.endsWith(suffix)&&p.title.length>suffix.length)p.title=p.title.slice(0,-suffix.length)
+      }
+      if(frames.length)p.fps=fps
+      if(parent){
+        parent.group=parent.group||parent.id;parent.round=parent.round||1
+        Object.assign(p,{group:parent.group,round,red:parent.red,blue:parent.blue,division:parent.division})
+      }
+      projects.push(p)
+    }
+    if(frames.some(f=>f.boxes.length))replays.set(p.id,frames)
     if(media){
       if(urls.has(p.id))URL.revokeObjectURL(urls.get(p.id))
-      urls.set(p.id,url);p.filename=media.name
-    }
-    close();openProject(p);store()
-    if(media)makeThumbs(p,probe)
-    if(!file&&!cloud&&!attach)message('Use Split and Edit segment to label the video.')
+      urls.set(p.id,url);p.filename=media.name;thumbnails.delete(p.id)
+    }else if(file)p.filename=file.name
+    const wasCached=p.cached
+    p.cached=false
+    close();openProject(p,attach?Math.min(t,p.duration):0);store()
+    if(media)makeThumbs(p,probe).catch(()=>{})
+    if(!file&&!cloud&&!attach)message('Split the video to label positions or choose Analyze.')
+    try{
+      if(keep&&(media||replays.has(p.id))){
+        await cacheMedia(p.id,{file:media,frames:replays.get(p.id)})
+        if(!projects.includes(p)){await forgetMedia(p.id);return}
+        p.cached=true;store()
+      }else if(wasCached)await forgetMedia(p.id)
+    }catch{message('Could not save media in this browser. Keep the original to reattach later.')}
   }catch(e){
-    if(url)URL.revokeObjectURL(url)
-    if(!ctrl.signal.aborted){error(e.message);btn.disabled=false;btn.textContent=label}
+    if(url&&!Array.from(urls.values()).includes(url))URL.revokeObjectURL(url)
+    if(!ctrl.signal.aborted&&btn.isConnected){error(e.message);btn.disabled=false;btn.textContent=label}
   }
  }
 }
@@ -532,7 +703,7 @@ function compareDialog(){
  <p class="err" id="error" hidden></p>
  <button class="primary" id="compareNow">Compare labels</button>
  ${refs.has(p.id)?'<button class="secondary" id="again">Reuse last reference</button>':''}
- ${p.kind==='demo'?option('example','wave','Try a sample comparison','See how simulated timing errors affect the scores'):''}`)
+ `)
  if($('again'))$('again').onclick=()=>report(refs.get(p.id))
  $('compareNow').onclick=async()=>{
     const file=$('refFile').files[0]
@@ -543,22 +714,13 @@ function compareDialog(){
       if(modal.open&&$('refFile'))report({data:parseTimeline(raw),label:file.name})
     }catch(e){if($('error'))error(e.message)}
  }
- if($('example'))$('example').onclick=()=>{
-    const data=demo(p.round)
-    for(const [i,shift] of [[1,.3],[2,-1.2],[3,.4],[5,-2.5],[7,1.9]]){
-       data.segments[i].start+=shift
-       data.segments[i-1].end=data.segments[i].start
-    }
-    report({data,label:'Simulated reference for the illustrated example'})
- }
 }
 function report(ref){
  const result=compare(project,ref.data),tr=result.transitions
  refs.set(project.id,ref)
- const demoMode=project.kind==='demo'
  const seconds=x=>x.toFixed(2)+'s'
  const score=x=>(x*100).toFixed(1)+'%'
- dialog('Timeline agreement',`<p>${esc(ref.label)}${demoMode?'<br><strong>Illustrative scores only</strong>':''}</p>
+ dialog('Timeline agreement',`<p>${esc(ref.label)}</p>
  <div class="stats">${[[score(result.time_accuracy),'Time matched'],[score(result.weighted_f1),'Weighted F1'],[tr.matched+'/'+(tr.matched+tr.missed),'Cuts matched']].map(([n,l])=>`<span class="hint"><strong>${n}</strong>${l}</span>`).join('')}</div>
  <table class="metrics"><thead><tr><th>Position</th><th>Current</th><th>Reference</th><th>F1</th></tr></thead><tbody>${Object.entries(result.states).map(([k,o])=>`<tr><td>${dot(k)}${names[k]}</td><td>${seconds(o.predicted_s)}</td><td>${seconds(o.reference_s)}</td><td>${score(o.f1)}</td></tr>`).join('')}</tbody></table>
  <p class="compareNote">${seconds(result.unknown_s)} unlabeled. Position changes count as a match within ±0.5s for the same transition. ${tr.missed} missed, ${tr.extra} extra. ${tr.matched?'Mean absolute timing error of matched cuts is '+seconds(tr.mean_absolute_error_s)+'.':''}</p>
@@ -566,10 +728,10 @@ function report(ref){
  ${result.differences.length?`<div class="diff">${result.differences.map(d=>`<button data-jump="${d.start}"><span>${clock(d.start,true)}</span> ${names[d.predicted]} vs ${names[d.reference]} · ${seconds(d.end-d.start)}</button>`).join('')}</div>`:''}
  <button class="primary" id="saveReport">Export comparison JSON</button>`)
  $('inner').querySelectorAll('button[data-jump]').forEach(b=>b.onclick=()=>{close();hub.review();resetSearch();renderList();seek(Number(b.dataset.jump));showRow()})
- $('saveReport').onclick=()=>download('fightcut-comparison.json','application/json',JSON.stringify({title:titleOf(project),reference:ref.label,illustration:demoMode,...result},null,2))
+ $('saveReport').onclick=()=>download('fightcut-comparison.json','application/json',JSON.stringify({title:titleOf(project),reference:ref.label,...result},null,2))
 }
 function about(){
- dialog('Using Fightcut',`<p><strong>Choose your footage.</strong> Explore the illustrated example, replay Roboflow detections from Library, or import your own local video and optional predictions.</p>
+ dialog('Using Fightcut',`<p><strong>Choose your footage.</strong> Open local video and optional predictions or choose recorded detections in Fight library. Use Analyze to find visual cuts or suggest positions from reviewed footage.</p>
  <p><strong>Find a moment.</strong> Select a segment, click the timeline, or search by position, note, start time, controlling corner or transition such as “clinch to ground”. Select a position bar to find matching segments.</p>
  <p><strong>Review a cut.</strong> Pause on a transition and select Split. Select the segment heading or its In and Out times to edit the controlling fighter, notes or boundaries. A check mark records your review.</p>
  <p><strong>Build a clip list.</strong> Bookmark moments across rounds. Saved clips plays each selection up to its end and exports timecodes. Video files stay on your device during local review.</p>
@@ -579,24 +741,28 @@ function about(){
 }
 function source(){
  const p=project
- const rows=p.kind==='demo'?
- '<p>The athletes, stills, cuts, control assignments and confidence scores in these three rounds are illustrative. Playback advances through a storyboard. The example contains no UFC video.</p>':
- p.kind==='sample'?'<p>This project replays 675 saved predictions from testVideoSwitch.csv as tracking boxes. The source video was absent, so timing assumes 30 prediction rows per second.</p><p>Only standing, clinch and ground appear as position detections. The timer ignores referees and counts only one position at a time. Brief conflicts are smoothed and lower the segment score.</p>':
- '<p>'+esc(p.source)+' · '+esc(p.filename||'No video file specified')+'</p><p>Confidence comes from the imported timeline or model. Video-only imports start unlabeled. Projects save your cuts and notes in this browser. Use Library to reattach video after reloading.</p>'
- dialog('About this project',rows+`<p>${p.segments.filter(s=>s.reviewed).length} of ${segmentCount(p)} reviewed.</p>
- ${p.kind==='demo'&&frames.length?option('real','wave','See original predictions','Open the 22.5-second detection replay'):''}
- <button class="secondary" id="how">How to use Fightcut</button>`)
- if($('real'))$('real').onclick=()=>{close();openProject(projects.find(p=>p.id==='sample'))}
+ const frames=replays.get(p.id)
+ dialog('About this project','<p>'+esc(p.source)+' · '+esc(p.filename||p.title)+'</p>'+
+   (frames?'<p>'+frames.length+' prediction rows at '+p.fps+' rows per second. Detection boxes follow the dimensions in the source data.</p>':'')+
+   (p.method==='local'?'<p>Local suggestions are based on visual similarity to reviewed footage. The scores are uncalibrated and camera dependent.</p>':'')+
+   '<p>'+p.segments.filter(s=>s.reviewed).length+' of '+segmentCount(p)+' reviewed.</p>'+
+   option('editDetails','edit','Edit fight details','Set fighter names, weight class and rounds')+
+   (!isVideo()?option('linkMedia','film','Attach matching footage','Use video with the same duration and time base'):'')+
+   '<button class="secondary" id="how">How to use Fightcut</button>')
+ $('editDetails').onclick=fightDetails
+ if($('linkMedia'))$('linkMedia').onclick=()=>importData(project)
  $('how').onclick=about
 }
 function keys(){
  dialog('Keyboard shortcuts',[['Play or pause','Space'],['Seek five seconds','← / →'],['Previous or next segment','[ / ]'],['Save or remove clip','B'],['Split at playhead','S'],['Edit segment','E'],['Undo last change','Ctrl / ⌘ Z'],['Fullscreen','F'],['Mute video','M'],['Search','/'],['Keyboard shortcuts','?']].map(([a,b])=>`<div class="helpLine">${a}<kbd>${b}</kbd></div>`).join(''))
 }
 function projectMenu(){
- dialog(titleOf(project),option('details','info','About this project',project.kind==='demo'?'Fictional fight · Illustrated playback':segmentCount(project))+
+ dialog(titleOf(project),option('details','info','About this project',segmentCount(project))+
+   option('editDetails','edit','Edit fight details','Fighter names, weight class or add round')+
    option('switch','library','Fight library','Change projects or manage footage')+
    option('saveData','download','Export timeline','JSON, CSV or edit decision list'))
  $('details').onclick=source
+ $('editDetails').onclick=fightDetails
  $('switch').onclick=library
  $('saveData').onclick=exportData
 }
@@ -611,11 +777,15 @@ function settings(){
  $('guide').onclick=about
  $('shortcuts').onclick=keys
 }
+function setReviewer(name){
+ $('who').textContent=name||'Reviewer'
+ $('avatar').textContent=initials(name)||'•'
+}
 function profile(){
- dialog('Reviewer profile','<label>Display name<input id="displayName" type="text" maxlength="32" value="'+esc($('who').textContent)+'"></label><p>Your name and settings are stored in this browser.</p><button class="primary" id="updateProfile">Save profile</button>')
+ dialog('Reviewer profile','<label>Display name<input id="displayName" type="text" maxlength="32" value="'+esc(readPref('name'))+'"></label><p>Your name and settings are stored in this browser.</p><button class="primary" id="updateProfile">Save profile</button>')
  $('updateProfile').onclick=()=>{
-   $('who').textContent=$('displayName').value.trim()||'Ravneet'
-   setPref('name',$('who').textContent);close()
+   const name=$('displayName').value.trim()
+   setReviewer(name);setPref('name',name);close()
  }
 }
 function findBy(state='',status=''){
@@ -640,17 +810,17 @@ function showSearch(){renderList();hub.results();list.scrollTop=0}
 document.querySelectorAll('[data-icon]').forEach(el=>el.insertAdjacentHTML('afterbegin',icon(el.dataset.icon)))
 for(const [key,name] of Object.entries(names))$('position').add(new Option(name,key))
 timeline=setupTimeline({
- read:()=>({project,t,url:urls.get(project.id)||''}),seek,pause,select:jump,clock,
- paint:(canvas,time,p)=>draw(canvas,time,p,true),still:demoImage
+ read:()=>({project,t,url:urls.get(project?.id)||''}),seek,pause,select:jump,clock,
+ paint:(canvas,time,p)=>draw(canvas,time,p,true)
 })
 hub=setupDashboard({
- read:()=>({project,s:seg(),totalSaved:totalSaved(),video:isVideo()}),clock,names,pause,
- reveal:()=>{cover=hub.home()&&project.id==='demo1'&&t===42;redraw()},
+ read:()=>({project,s:seg(),totalSaved:totalSaved(),video:isVideo(),replay:replays.has(project?.id),rounds:group(project)}),clock,names,pause,
+ reveal:redraw,
  findPosition:state=>findBy(state)
 })
 for(const [id,action] of Object.entries({
- close,brand:hub.show,home:hub.show,review:hub.review,resume:hub.review,settings,profile,activity:notifications,
- boutMenu:projectMenu,fighters:source,projectCard:source,meter:progress,
+ close,brand:()=>project?hub.show():about(),home:hub.show,startImport:()=>importData(),firstLibrary:library,firstReplay:recorded,firstHelp:about,analyze,review:hub.review,resume:hub.review,settings,profile,activity:notifications,
+ boutMenu:projectMenu,fighters:fightDetails,projectCard:fightDetails,meter:progress,
  library,saved,railSaved:saved,filters,source,split,edit:()=>edit(),undo,compare:compareDialog,
  import:()=>importData(),export:exportData,mark:()=>bookmark(),saveCut:()=>bookmark(),
  inpoint:()=>edit('start'),outpoint:()=>edit('end'),
@@ -672,14 +842,14 @@ $('search').onkeydown=e=>{
 document.addEventListener('pointerdown',e=>{if(!$('finder').contains(e.target))hub.results(false)})
 document.addEventListener('focusin',e=>{if(!$('finder').contains(e.target))hub.results(false)})
 $('roundBox').onclick=e=>{
- const n=Number(e.target.closest('[data-round]')?.dataset.round)
- if(n&&n!==project.round)openProject(projects[n-1],0,false)
+ const next=group(project).find(p=>p.id===e.target.closest('button')?.dataset.id)
+ if(next&&next!==project)openProject(next,0,false)
 }
 $('position').onchange=()=>{
  pause()
  const s=seg(),value=$('position').value
  if(value===s.state)return
- before();s.state=value;s.confidence=null;s.reviewed=true;changed();message('Position updated')
+ before();s.state=value;s.confidence=null;s.reviewed=value!=='unknown';changed();message('Position updated')
 }
 $('seek').oninput=()=>seek(Number($('seek').value))
 $('media').onkeydown=e=>{if(e.key==='Enter')toggle()}
@@ -691,7 +861,7 @@ list.onclick=e=>{
  else{pause();jump(i);hub.review();$('media').focus({preventScroll:true})}
 }
 window.addEventListener('keydown',e=>{
- if(modal.open||e.defaultPrevented)return
+ if(modal.open||e.defaultPrevented||!project)return
  if(e.key==='Escape'){
    if(!$('results').hidden){hub.results(false);$('search').blur();return}
    if(stage.classList.contains('big'))stage.classList.remove('big')
@@ -710,30 +880,35 @@ window.addEventListener('keydown',e=>{
 })
 window.addEventListener('pagehide',remember)
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()})
+$('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('dragging')}
+$('drop').ondragleave=()=>$('drop').classList.remove('dragging')
+$('drop').ondrop=e=>{
+ e.preventDefault()
+ $('drop').classList.remove('dragging')
+ importData(null,null,Array.from(e.dataTransfer.files))
+}
 restore()
-$('who').textContent=readPref('name')||'Ravneet'
+setReviewer(readPref('name'))
 const savedRate=Number(readPref('rate'))
 if([.25,.5,.75,1,1.25,1.5,2].includes(savedRate))rate=savedRate
 let recent
 try{recent=JSON.parse(readPref('current'))}catch{}
-const lastProject=projects.find(p=>p.id===recent?.id)
-openProject(lastProject||projects[0],lastProject&&Number.isFinite(recent.time)?recent.time:42,false)
+const lastProject=projects.find(p=>p.id===recent?.id)||projects[0]
+if(location.protocol==='http:'&&location.hostname==='127.0.0.1'){
+ try{
+   const res=await fetch('/api/status')
+   if(res.ok&&res.headers.get('content-type')?.includes('application/json'))server=await res.json()
+ }catch{}
+}
+if(lastProject){
+ await Promise.all(projects.map(restoreMedia))
+ openProject(lastProject,lastProject.id===recent?.id&&Number.isFinite(recent.time)?recent.time:0,false)
+ if(modal.open&&$('add'))library()
+}
 function startProject(){
- const sample=location.hash==='#sample'&&projects.find(p=>p.id==='sample')
- if(sample)openProject(sample)
- else if(location.hash==='#review')hub.review()
+ if(location.hash==='#sample')recorded()
+ else if(location.hash==='#review')project?hub.review():importData()
  else if(!location.hash)hub.show()
 }
 window.addEventListener('hashchange',startProject)
-if(location.hash==='#review')startProject()
-if(location.origin==='http://127.0.0.1:8765'){
- try{server=await (await fetch('/api/status')).json()}catch{}
-}
-try{
- await loadSample()
- if(location.hash==='#sample')startProject()
- else if(recent?.id==='sample'&&project===projects[0]&&t===42&&!playing&&!modal.open){
-   openProject(projects.find(p=>p.id==='sample'),Number(recent.time)||0,false)
- }
-}catch{sampleFailed=true;message('Detection replay unavailable. You can still import predictions.')}
-if(modal.open&&$('sampleState'))library()
+if(location.hash)startProject()

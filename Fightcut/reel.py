@@ -18,7 +18,8 @@ def render(video, timeline, destination):
         raise ValueError('Bookmark at least one segment before exporting your timeline.')
     if len(selected) == 1:
         return clip(video, timeline, timeline['segments'].index(selected[0])+1, destination)
-    if abs(frame_clock(video)[-1] - timeline['duration']) > 0.05:
+    clock = frame_clock(video)
+    if abs(clock[-1] - timeline['duration']) > 0.05:
         raise ValueError('Video and timeline durations differ by more than 50 ms.')
     streams = json.loads(subprocess.check_output([
         'ffprobe', '-v', 'error', '-protocol_whitelist', 'file,pipe',
@@ -28,12 +29,7 @@ def render(video, timeline, destination):
     # concat can lose the nominal frame rate. Without it, the MP4 muxer can
     # assign the final frame zero duration and players discard that frame.
     source = next(s for s in streams if s['codec_type'] == 'video')
-    try:
-        rate = Fraction(source.get('avg_frame_rate', '0/0'))
-    except (ValueError, ZeroDivisionError):
-        rate = 0
-    if not 1 <= rate <= 240:
-        rate = 30
+    rate = output_rate(source, clock)
     # Local temporary file avoids OS command-line length limits for long selects.
     filters, nodes = [], []
     for i, s in enumerate(selected):
@@ -53,6 +49,19 @@ def render(video, timeline, destination):
             *(['-map', '[a]', '-c:a', 'aac'] if audio else []),
             '-r', str(rate), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', str(destination.resolve())
         ], check=True, env=media_env())
+
+
+def output_rate(source, clock):
+    """When stream metadata is missing, derive cadence from decoded presentation times."""
+    try:
+        rate = Fraction(source.get('avg_frame_rate', '0/0'))
+    except (ValueError, ZeroDivisionError, TypeError):
+        rate = 0
+    if not 1 <= rate <= 240:
+        rate = (Fraction(len(clock)-1) / Fraction(str(clock[-1]))).limit_denominator(100_000)
+    if not 1 <= rate <= 240:
+        raise ValueError('The measured frame rate is outside the supported 1–240 fps range.')
+    return rate
 
 
 if __name__ == '__main__':

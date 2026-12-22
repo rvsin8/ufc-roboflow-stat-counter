@@ -1,37 +1,53 @@
 # UFC Roboflow Stat Counter
 
-**Fightcut** turns MMA footage and position detections into a searchable timeline. Jump to an exchange, correct its labels and turn bookmarked moments into a highlight reel.
+**Fightcut** turns MMA footage and position labels into a searchable timeline. Review an exchange, correct its boundaries, bookmark it and export a clip or highlight reel. A fresh browser opens with **Open a fight**. You supply the footage, rounds and labels.
 
 ## Run locally
 
-Use Python 3.10 or newer. From the repository root, run the following command.
+From the repository root, use Python 3.10 or newer.
 
 ```sh
 python3 Fightcut/studio.py
 ```
 
-Open [the dashboard](http://127.0.0.1:8765/). Review runs locally with the Python standard library. Press Control-C to stop the server.
+Open [Fightcut](http://127.0.0.1:8765/) in a recent browser. The review server uses the Python standard library. Press Control-C to stop it. For a different loopback port, pass `--port` and use the address printed in Terminal.
 
-## Explore Fightcut
+## Review a fight
 
-- **Home** shows the current fight, review progress and time by position. Select the yellow octagonal play symbol to return here. The opening example uses fictional fighters and illustrated stills.
-- **Resume review** opens the editor. Use **Search footage** to find a transition such as `clinch to ground`. Zoom in on the filmstrip to inspect the cut.
-- **Fight library** includes **Test video switch**, a replay of the 675 recorded detections in [the original CSV](testVideoSwitch.csv). At an assumed 30 rows per second, they span 22.5 seconds. The original video is absent.
-- **Import video** opens a browser-compatible video and an optional timeline. With just a video, use **Split** and the position dropdown to label the action. New automatic predictions require separate cloud setup.
-- **Export** saves JSON, CSV or a video edit list. To render bookmarked segments, install FFmpeg and run `python3 Fightcut/reel.py bout.mp4 timeline.json highlights.mp4`.
+1. Select **Choose footage** or drop a browser-compatible video, a CSV or JSON timeline, or both. A video on its own starts unlabeled. To inspect the [recorded detections](Fightcut/testVideoSwitch.csv) separately, choose **Open recorded detections** and enter the prediction rows per second. The original video is unavailable.
+2. Enter corner names in **Fight details**. Use **Add round** for another recording of the same fight. Home shows review progress and time by position for the active timeline.
+3. In the editor, scrub the filmstrip, choose **Split** and assign positions. Open **Selected segment** to adjust the cut and choose **Save & play**. Search for a note or transition such as `clinch to ground`.
+4. Choose **Analyze video** to find visual cuts or suggest positions locally. Suggestions need attached footage with at least two distinct positions you have reviewed. The browser compares frames with your examples and leaves uncertain frames unlabeled. Check each suggestion. Accuracy on unseen fights has not been established.
+5. Bookmark exchanges. **Export** offers timeline JSON, CSV, a non-drop-frame edit list at your selected frame rate and, in supported browsers, a real-time clip or reel in WebM or MP4. For precise MP4 cuts, use the [FFmpeg workflow](Fightcut/README.md#export-video).
 
-See the [producer walkthrough](Fightcut/README.md) and [analysis setup](Fightcut/ENGINE.md) for input formats, timing, evaluation, and optional Roboflow analysis. Keep your key in the local environment and rotate any previously exposed key. Cloud analysis transmits samples and may incur charges.
+Timelines are browser-local. Retaining source media in the browser is optional. Keep the original files and export JSON for backup.
+
+## Extract frames and annotate footage
+
+Run these commands from the repository root with FFmpeg and ffprobe installed. The annotation command uses FFmpeg's ASS and subtitles filters. Supply your own filenames and replace the example sampling rate with the number of prediction rows per second. The CSV and video must cover the same edit. Choose unused output paths.
+
+```sh
+python3 utils.py extract fight.mp4 images --every 6
+python3 utils.py extract fight.mp4 samples --interval 0.5
+python3 utils.py annotate fight.mp4 predictions.csv annotated.mp4 --fps 5
+```
+
+Boxes show raw detection evidence. The position clocks resolve competing detections to a single state per interval. The separate in-memory OpenCV helper requires `opencv-python`.
+
+## Optional Roboflow analysis
+
+Browser analysis works without credentials. The separate local Python integration requires a fresh API key, workspace and workflow in your environment. Cloud analysis sends sampled frames to Roboflow and may incur charges. The integration has been exercised with simulated responses. Live inference and camera capture remain unverified. See the [setup and limits](Fightcut/ENGINE.md).
 
 ## Verify the build
 
-Install FFmpeg, ffprobe, and Node 20+ for full test coverage.
+Use FFmpeg with ffprobe and Node 20+ for the full offline suite.
 
 ```sh
 cd Fightcut
 python3 -B -m unittest discover -v
-node --test io.test.mjs review.test.mjs
+node --test *.test.mjs
 ```
 
-The original [OpenCV preview](demo.py), [webcam example](demo_test.py) and [utilities](utils.py) remain available. The previews require `opencv-python`, `inference`, a new `ROBOFLOW_API_KEY` and compatible workflow access. The historical timer uses processing time. Use Fightcut for elapsed video time.
+For hands-on checks, see the [producer walkthrough](Fightcut/README.md). Both `demo.py` entry points list available commands when run without arguments. The optional camera preview requires explicit camera selection and cloud authorization.
 
-This independent project measures observed positions. It does not determine official fight statistics, fight results, or judging scores. No broadcast footage is included.
+Fightcut measures elapsed footage time. Replays and breaks may appear in the source. This independent project has no UFC affiliation and provides no official fight statistics or judging scores. No broadcast footage is bundled.

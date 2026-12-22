@@ -24,18 +24,17 @@ ADDRESS = f"{HOST}:{PORT}"
 ORIGIN = f"http://{ADDRESS}"
 WEB = Path(__file__).resolve().with_name("web")
 MAX_BYTES = 256 * 1024 * 1024
-EVERY = 6
 
 
-def valid_origin(headers, *, post=False):
+def valid_origin(headers, *, post=False, address=ADDRESS):
     origins = headers.get_all("Origin", [])
-    return (headers.get_all("Host") == [ADDRESS]
-            and (origins == [ORIGIN] or (not origins and not post))
+    return (headers.get_all("Host") == [address]
+            and (origins == [f"http://{address}"] or (not origins and not post))
             and headers.get("Sec-Fetch-Site", "none") in {"same-origin", "none"})
 
 
-def authorize(headers, token):
-    if not valid_origin(headers, post=True):
+def authorize(headers, token, address=ADDRESS):
+    if not valid_origin(headers, post=True, address=address):
         return 403, "Use the local studio address."
     given = headers.get("X-Fightcut-Token", "")
     if not given.isascii() or not secrets.compare_digest(given, token):
@@ -48,7 +47,7 @@ def authorize(headers, token):
     if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit() or len(lengths[0]) > 10:
         return 411, "One valid Content-Length header is required."
     if not 12 <= int(lengths[0]) <= MAX_BYTES:
-        return 413, "Select an MP4 or MOV up to 256 MiB."
+        return 413, f"Select an MP4 or MOV up to {MAX_BYTES // (1024 * 1024)} MiB."
     return None
 
 
@@ -67,19 +66,17 @@ def write_upload(stream, size, path):
             remaining -= len(chunk)
 
 
-def analyze(video, key, disconnected):
+def analyze(video, config, every, disconnected):
     clock = fight.frame_clock(video, restricted=True)
-    workspace = os.getenv("ROBOFLOW_WORKSPACE", fight.WORKSPACE)
-    workflow = os.getenv("ROBOFLOW_WORKFLOW", fight.WORKFLOW)
 
     def predict(image):
         if disconnected():
             raise ConnectionAbortedError()
-        return fight.request_predictions(image, key=key, workspace=workspace, workflow=workflow)
+        return config.predict(image)
 
-    samples = fight.video_samples(video, clock, EVERY, predict, restricted=True)
+    samples = fight.video_samples(video, clock, every, predict, restricted=True)
     data = fight.build(samples, "Roboflow predictions")
-    data.update(source="video", every=EVERY, workspace=workspace, workflow=workflow)
+    data.update(source="video", every=every)
     return data
 
 
@@ -107,10 +104,18 @@ class Studio(BaseHTTPRequestHandler):
         super().end_headers()
 
     def do_GET(self):
-        if not valid_origin(self.headers):
+        if not valid_origin(self.headers, address=self.server.address):
             return self.reply(403, {"error": "Use the local studio address."})
         if self.path == "/api/status":
-            return self.reply(200, {"enabled": bool(self.server.key), "token": self.server.token})
+            return self.reply(200, {
+                "enabled": self.server.config is not None,
+                "token": self.server.token,
+                "every": self.server.every,
+                "max_bytes": MAX_BYTES,
+                "max_seconds": fight.MAX_SECONDS,
+                "max_frames": fight.MAX_FRAMES,
+                "max_pixels": fight.MAX_PIXELS,
+            })
         try:
             name = unquote(urlsplit(self.path).path).lstrip("/") or "index.html"
             target = (WEB / name).resolve()
@@ -136,10 +141,10 @@ class Studio(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != "/api/analyze":
             return self.reply(404, {"error": "Endpoint unavailable."})
-        denied = authorize(self.headers, self.server.token)
+        denied = authorize(self.headers, self.server.token, self.server.address)
         if denied:
             return self.reply(denied[0], {"error": denied[1]})
-        if not self.server.key:
+        if self.server.config is None:
             return self.reply(403, {"error": "Cloud analysis is disabled."})
         if not self.server.busy.acquire(blocking=False):
             return self.reply(409, {"error": "Another video is being analyzed."})
@@ -147,7 +152,7 @@ class Studio(BaseHTTPRequestHandler):
             with TemporaryDirectory(prefix="fightcut-") as folder:
                 video = Path(folder) / "upload.mp4"
                 write_upload(self.rfile, int(self.headers["Content-Length"]), video)
-                data = analyze(video, self.server.key, self.disconnected)
+                data = analyze(video, self.server.config, self.server.every, self.disconnected)
             self.reply(200, data)
         except ConnectionError:
             return
@@ -162,20 +167,33 @@ class Studio(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cloud", action="store_true", help="enable paid Roboflow frame analysis when requested")
+    parser.add_argument("--port", type=int, default=PORT, help="loopback port (default %(default)s)")
+    parser.add_argument("--every", type=int, default=fight.DEFAULT_STRIDE, help="stride in decoded frames (default %(default)s)")
     args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("--port must be between 1 and 65535")
+    if args.every < 1:
+        parser.error("--every must be at least one")
     if not (WEB / "index.html").is_file():
         parser.error("place the web/ folder beside studio.py")
-    key = os.getenv("ROBOFLOW_API_KEY", "") if args.cloud else ""
-    if args.cloud and not key:
-        parser.error("set ROBOFLOW_API_KEY locally before starting cloud mode")
+    try:
+        config = fight.CloudConfig.from_env() if args.cloud else None
+    except ValueError as error:
+        parser.error(str(error))
     if args.cloud and not all(shutil.which(tool) for tool in ("ffmpeg", "ffprobe")):
         parser.error("install FFmpeg and ffprobe first")
-    with ThreadingHTTPServer((HOST, PORT), Studio) as server:
+    try:
+        server = ThreadingHTTPServer((HOST, args.port), Studio)
+    except OSError as error:
+        parser.error(f"Could not bind to {HOST}:{args.port}. Choose another --port. {error}")
+    with server:
         server.daemon_threads = False  # let in-flight temporary-file cleanup finish on exit
-        server.key = key
+        server.address = f"{HOST}:{server.server_port}"
+        server.config = config
+        server.every = args.every
         server.token = secrets.token_urlsafe(32)
         server.busy = Lock()
-        print(f"Open {ORIGIN} in your browser. Cloud analysis is {'enabled' if key else 'disabled'}.")
+        print(f"Open http://{server.address} in your browser. Cloud analysis is {'enabled' if config else 'disabled'}.")
         try:
             server.serve_forever()
         except KeyboardInterrupt:

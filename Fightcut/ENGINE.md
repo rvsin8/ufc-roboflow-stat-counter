@@ -9,41 +9,46 @@ Use Python 3.10 or newer. You can review saved predictions and run the CSV conve
 3. Load a video and a matching timeline. To try predictions without a video, import `testVideoSwitch.csv` at 30 prediction rows per second. The original video is absent from the repository.
 4. Export your work before switching devices. Press Control-C in the terminal to stop the local studio.
 
-The server listens only on this computer. Use the exact address shown above. Keep the web folder limited to assets you intend to serve. Do not expose this development server through a tunnel or proxy.
+The server listens only on this computer. Use the exact address it prints. If the default port is taken, pass `--port` with an available port number. Each port has its own browser storage. Keep the web folder limited to assets you intend to serve. Do not expose this development server through a tunnel or proxy.
 
 ## Optional Roboflow analysis
 
 Revoke any previously exposed Roboflow key in your account. Set a fresh key only on your machine. These commands run in macOS zsh and keep the value out of shell history. Stop the ordinary server before restarting it.
 
 ```sh
+read 'ROBOFLOW_WORKSPACE?Workspace slug: '
+read 'ROBOFLOW_WORKFLOW?Workflow slug: '
 read -rs 'ROBOFLOW_API_KEY?New Roboflow key: '
-export ROBOFLOW_API_KEY
-python3 studio.py --cloud
+export ROBOFLOW_WORKSPACE ROBOFLOW_WORKFLOW ROBOFLOW_API_KEY
+python3 studio.py --cloud --every 6
 ```
 
-Once the server has stopped, run `unset ROBOFLOW_API_KEY`. The key belongs in your local shell only. Never paste it into the browser, source code, a command argument or a committed file.
+Once the server has stopped, run `unset ROBOFLOW_API_KEY ROBOFLOW_WORKSPACE ROBOFLOW_WORKFLOW`. Keep the key in your local shell. Never paste it into the browser, source code, a command argument or a committed file.
 
-The configured defaults are the original workspace `visionary-project-a56hi` and workflow `production3`. Override them with `ROBOFLOW_WORKSPACE` and `ROBOFLOW_WORKFLOW` in the same shell. The [hosted workflow](https://docs.roboflow.com/workflows/deploy/deploy-a-workflow) must accept an image input named `image` and return object detections in `predictions`. The server sends sampled JPEG images with an authorization header and disables workflow sinks.
+The CLI, local server and optional camera preview require all three variables for Roboflow analysis. Choose the workspace and workflow slugs from your own deployment. The [hosted workflow](https://docs.roboflow.com/workflows/deploy/deploy-a-workflow) must accept an image input named `image` and return object detections in `predictions`. The server sends sampled JPEG images with an authorization header and disables workflow sinks.
 
-**Running analysis sends frames to Roboflow and may incur charges.** Use authorized footage and a workflow you trust. Start with a short local test. The studio sends one request for every six decoded frames. At 30 frames per second a ten-second clip uses 50 requests, and a five-minute clip uses 1,500. Requests run sequentially. Processing can take longer than playback. Previous requests may still be billed if the job fails. The studio accepts one self-contained MP4 or MOV at a time, up to 256 MiB, five minutes, 20,000 frames and nine million pixels per frame. It removes its temporary copy after the job. Cloud handling remains subject to your provider settings.
+**Running cloud analysis sends frames to Roboflow and may incur charges.** Use authorized footage and a workflow you trust. Start with a short local test. The studio defaults to one request per six decoded frames. Set the stride with `--every`. At 30 frames per second and the default stride, a ten-second clip uses 50 requests and a five-minute clip uses 1,500. Requests run sequentially. Processing can take longer than playback. Previous requests may still be billed if the job fails. The studio accepts one self-contained MP4 or MOV at a time, up to 256 MiB, five minutes, 20,000 frames and nine million pixels per frame. It removes its temporary copy after the job. Cloud handling remains subject to your provider settings.
 
 ## Command-line tools
 
 Run these commands in the same folder. Replace the example video and label paths with your own. Each output must be a new filename.
 
 ```sh
-python3 demo.py
+python3 demo.py --help
 python3 fight.py csv testVideoSwitch.csv --fps 30 -o sample.json
 python3 fight.py video bout.mp4 --every 6
 python3 fight.py video bout.mp4 --every 6 --cloud -o timeline.json
+python3 fight.py preview bout.mp4 timeline.json
 python3 fight.py clip bout.mp4 timeline.json --segment 2 -o sequence.mp4
 python3 fight.py evaluate timeline.json labels.json --tolerance 0.5 -o report.json
 python3 -B -m unittest discover -v
 ```
 
-The first video command checks timing and reports the expected request count. It deliberately exits without producing a timeline until you add `--cloud`. Set `--every 1` to sample every frame. The CLI accepts other local formats supported by FFmpeg and has no studio duration cap. Use trusted local files. The clip command counts segments from one and re-encodes a selected segment as H.264 with AAC audio when available. Check that the timeline and footage correspond to the same edit. A duration check alone cannot verify that.
+The first video command checks timing and reports the expected request count without sending frames. Its JSON is a dry-run report. Add `--cloud` to generate a timeline. Set `--every 1` to sample every frame. The CLI accepts other local formats supported by FFmpeg and has no studio duration cap. Use trusted local files. The clip command counts segments from one and re-encodes a selected segment as H.264 with AAC audio when available. Check that the timeline and footage correspond to the same edit. A duration check alone cannot verify that.
 
-The optional legacy webcam preview uses `python3 demo_test.py --camera 0` with the separate `inference` and `opencv-python` packages, the environment key and an `output_image` workflow output. Review the workflow's remote processing and storage settings before activating the camera. Press Q to quit. The main review tool does not need a webcam or either package.
+Both copies of `demo.py` accept the same subcommands as `fight.py` and display help when invoked without arguments. The optional `preview` command uses FFplay with the subtitles filter to display position timers driven by the timeline. It works offline with either manual or generated labels. Press Q to close the preview.
+
+The optional webcam preview uses `python3 demo_test.py --camera 0 --cloud` with the separate `inference` and `opencv-python` packages, the same three environment variables and an `output_image` workflow output. Select the appropriate camera index and optionally pass `--max-fps` to limit inference. Review the workflow's remote processing and storage settings before activating the camera. Press Q to quit. The main review tool does not need a webcam or either package.
 
 ## What the timeline means
 

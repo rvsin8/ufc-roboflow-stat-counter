@@ -1,57 +1,78 @@
 # Fightcut
 
-A local review and editing tool for MMA analysts and producers. It extends [the original Roboflow project](https://github.com/rvsin8/ufc-roboflow-stat-counter) and works from its own folder.
+Fightcut helps a producer find and export exchanges from MMA footage. The timeline records one position at a time, with optional red or blue corner control and production notes. A fresh browser opens an empty workspace. Progress, totals, rounds and bookmarks come from your projects.
 
-## Try it on a Mac
+## Open the studio
 
-1. Clone the repository or extract the ZIP. Open the Fightcut folder in Terminal.
-2. With Python 3.10 or newer, run `python3 studio.py`. No Python packages are needed for review.
-3. Open [the local review screen](http://127.0.0.1:8765/) in a browser. The server stays on this computer. Press Control-C in Terminal to stop it.
-
-Each browser and site address keeps its own edits. Export timeline JSON to move a project. Reattach the matching video from **Fight library** after reopening.
-
-## A 90-second producer demo
-
-1. **Open the example.** Home shows the current fight, review progress and time by position. Select **Round 1** above the preview, then **Resume review**. The Rivers vs Kovac example uses fictional fighters, generated stills and example scores.
-2. **Find an exchange.** Select **Search footage** to open the segment list and type `clinch to ground`. The first match starts at 00:42. Bookmark the first and third matches. Open **Saved clips** to play your selections or download the list.
-3. **Check the cut.** Select the first match. Use the timeline zoom controls to inspect the 00:42–01:08 interval. The position dropdown applies a label immediately. Select **Selected segment**, **In** or **Out** to adjust timing, add notes or mark the segment as reviewed. To test a new cut, move the playhead inside a segment, choose **Split**, then **Undo**.
-4. **Compare labels.** Select the yellow octagonal play symbol or **Home** in the navigation rail. Open **Compare** and choose **Try a sample comparison**. Select a disagreement to jump to the disputed cut. The sample scores only illustrate the controls.
-5. **Replay recorded detections.** Open **Fight library** on Home and choose **Test video switch**. You can also access the library and playback speed through **Settings**. Playback reconstructs 675 frames of Roboflow bounding boxes on a grid. The CSV does not include its video. At an assumed 30 rows per second it covers 22.5 seconds. The smoothed estimates are 0.7s standing, 5.1s clinch and 16.7s ground.
-6. **Bring in footage.** Choose **Import video** on Home with a local, browser-compatible MP4 and its matching JSON or CSV. Without a timeline the round starts unlabeled. Use authorized footage with the same start point and duration as its labels. Timecodes are elapsed media time. Breaks and replays require review.
-7. **Hand off a cut.** Select **Export** on the timeline to save CSV, JSON or a video-only 30 fps CMX 3600 edit list. Check the edit list against the source frame rate before conforming. Bookmarks identify the segments to include in an MP4 reel.
-
-## Render a highlight reel
-
-After bookmarking segments in a single source, export the full timeline as JSON. Use a local video with the same edit. With FFmpeg and ffprobe available, run the command below with the actual filenames.
+From the `Fightcut` folder, run the following command with Python 3.10 or newer.
 
 ```sh
-python3 reel.py fight.mp4 timeline.json highlights.mp4
+python3 studio.py
 ```
 
-The output contains the bookmarked sections in chronological order and uses the source audio if present. Each reel uses one source. Multi-segment reels render at the source's average frame rate, or 30 fps if that rate is unavailable or outside 1–240 fps. Keep each camera edit separate. Media export runs on your computer.
+Open [the local studio](http://127.0.0.1:8765/) in a recent browser. The review server needs only the Python standard library. If the port is busy, use `python3 studio.py --port 8766` and open the printed address. Press Control-C to stop the server.
 
-## Analyze new video
+## Start with your footage
 
-Read [ENGINE.md](ENGINE.md) for local setup, request limits, API usage, FFmpeg commands and metrics. Never use a previously exposed key. Ask Roboflow to revoke the old credential and use a newly issued one locally. The optional `python3 studio.py --cloud` mode adds an explicit analysis checkbox. Checking it and submitting the form sends sampled frames to Roboflow and may incur usage charges. No credential is bundled. The cloud path was tested with simulated responses. Verify your actual model configuration on a short authorized clip before any demonstration.
+1. Select **Choose footage** or drop a file on **Open a fight**. Use **Import video** from Home for subsequent projects. Choose a playable MP4, MOV or WebM, a JSON or CSV timeline, or a video with its matching timeline. H.264 MP4 is a useful fallback if your browser cannot decode the source.
+2. A video alone starts with one unlabeled segment. For a timeline CSV, supply `start`, `end` and `state` columns. For Roboflow prediction rows, enter the number of rows per second. If predictions came from every sixth frame of a 30 fps recording, enter 5. Use a timestamped timeline for variable-rate footage.
+3. Use **Fight details** to identify the corners and **Add round** to group another recording with the fight. Switch between imported rounds with the controls above the video.
+4. The browser stores timelines separately from source media. You can opt to retain media on the device if storage is available. Otherwise, use **Fight library** to reattach the file when you return. Match the start, duration and camera edit. Two files of equal duration can contain different footage.
 
-## Evaluate a pilot
+**Open recorded detections** loads the repository's [prediction CSV](testVideoSwitch.csv) only when requested. Enter a sampling rate to reconstruct its timing. The CSV lacks timestamps and source video. At an assumed 30 rows per second, 675 rows span 22.5 seconds. This is a replay of model output without human reference labels.
 
-The initial commercial question is how quickly a producer can find an accurate, usable clip. In a trial, give editors the same retrieval tasks with and without Fightcut in randomized order. Measure time to first correct clip, wrong selections, missed clips and correction time. Ask an independent reviewer to verify the results.
+Local storage is specific to the browser and site address, including the port. Clearing site data or running out of storage can remove local work. Keep your source files and export timeline JSON before switching devices.
 
-For the model benchmark, reserve 25–50 authorized bouts spanning styles, venues and camera changes. Have two reviewers label them independently, resolve differences, and keep that set outside training and tuning. The imported sample contains no human reference. It cannot establish accuracy or time savings. Review the three broad positions first. Evaluate finer positions only when the model has been trained to predict them.
+## Review an exchange
 
-Each timeline has one state per instant. Red or blue control is a separate annotation. The comparison scores position labels and transitions. It does not determine winners, damage or official scoring. Export predictions before correcting them. Compare against independent human labels in the same time base. The interface can also compare a corrected timeline, which measures reviewer agreement instead of raw model quality.
+- Scrub or zoom the filmstrip. Pause on a transition and choose **Split**. A split clears the old confidence and review status on both resulting segments. **Undo** restores the previous edit.
+- Select the position dropdown to apply a label. Open **Selected segment**, **In** or **Out** to refine the boundaries, add a note, identify the controlling corner or mark a review. **Save & play** previews the updated interval. Changing a boundary also changes its neighboring segment.
+- **Search footage** finds labels, notes, timecodes and transitions such as `clinch to ground`. Click a position bar to narrow the results. Bookmark exchanges and open **Saved clips** to play them or export a timecoded list.
+- Select the octagon symbol to return Home. Review progress counts reviewed segments. Position totals measure elapsed source time, which can include breaks or replays.
+
+## Analyze video on this device
+
+Choose **Analyze video** with the video attached. The browser samples decoded frames locally. Use a shorter clip or a lower sample frequency for large jobs.
+
+- **Find visual cuts** looks for abrupt changes relative to surrounding frames. A camera cut can occur without a change in fighting position. Review the proposed boundaries and label the action yourself.
+- **Suggest positions** needs reviewed examples of at least two different positions with their matching footage attached. For example, mark standing and ground exchanges as reviewed, leave some footage unlabeled, then run suggestions. The browser compares color, contrast and edge patterns against those examples. Use footage from a similar camera setup. A different camera or lighting can change the result.
+
+Only untouched, unlabeled intervals are eligible. The scan protects existing labels, reviews, notes, control assignments and bookmarks. Uncertain matches stay unlabeled. Suggestions need human review. A similarity score measures how closely a frame resembles the supplied examples. Its accuracy on new fights is unverified.
+
+**Compare** measures agreement against a fully labeled reference timeline for the same edit. Use an independent reviewer and footage outside the training examples to evaluate suggestions. Save the unedited predictions first. Corrected timelines measure agreement after review. See [evaluation guidance](ENGINE.md#human-benchmark) for position definitions and timing metrics.
+
+## Export video
+
+In **Export**, choose the current clip or bookmark several segments from the same recording for a highlight reel. Supported browsers record locally in real time and choose WebM or MP4 according to encoder support. Keep the tab visible through completion. Encoding speed and frame scheduling can affect the boundaries. Use FFmpeg and ffprobe for precision, long exports or browsers without the necessary recording support.
+
+You can also export timeline JSON for reopening, CSV for a spreadsheet or a video-only CMX 3600 non-drop-frame edit list. Choose the correct frame rate before creating the edit list. Keep the matching source video separately.
+
+For local MP4 rendering, export the full timeline as JSON. Replace the input names below with your source and timeline. Choose a new output filename for each command.
+
+```sh
+python3 fight.py clip fight.mp4 timeline.json --segment 2 -o exchange.mp4
+python3 reel.py fight.mp4 timeline.json highlights.mp4
+python3 fight.py preview fight.mp4 timeline.json
+```
+
+Segment numbers begin at one. The reel combines bookmarks in source order and uses source audio when present. Multi-segment reels use the source average frame rate or derive it from decoded presentation times when metadata is missing or invalid. If the resulting rate falls outside 1–240 fps, the renderer rejects it. The optional preview requires FFplay with subtitle support and displays position clocks derived from the timeline.
+
+## Optional Roboflow workflow
+
+The local Python integration is separate from browser analysis. Follow [ENGINE.md](ENGINE.md) to configure `ROBOFLOW_API_KEY`, `ROBOFLOW_WORKSPACE` and `ROBOFLOW_WORKFLOW`. Revoke any previously exposed key. Keep the new key in your local environment. Running `python3 studio.py --cloud` enables an opt-in cloud import. The selected stride and upload limits come from the studio. Sending samples to Roboflow may incur charges.
+
+The offline tests use simulated provider responses. A live hosted workflow and physical camera have not been verified. Use a short authorized recording and confirm the provider's output before relying on cloud analysis.
 
 ## Reproduce the checks
 
+Use Python 3.10+, Node 20+, FFmpeg with libx264 and AAC, and ffprobe. Run from the `Fightcut` folder.
+
 ```sh
 python3 -B -m unittest discover -v
-node --test io.test.mjs review.test.mjs
-python3 demo.py
+node --test *.test.mjs
+python3 demo.py csv testVideoSwitch.csv --fps 30
 ```
 
-To check an actual MP4 or MOV locally, run `python3 check_media.py bout.mp4`. The check decodes the video, samples every sixth frame, exports the middle third as a single clip, and joins the outer thirds into a reel. It decodes both outputs and checks their lengths and frame counts for constant-rate sources. All test output video is temporary. This checks media handling only. It never sends frames to Roboflow or measures prediction quality.
+To check your own video, run `python3 check_media.py bout.mp4`. It decodes the recording, samples frames, renders the middle third as a clip, combines the outer thirds as a reel and checks the outputs. It deletes its temporary media and sends no frames to a provider. This verifies media processing only.
 
-Use Python 3.10+, FFmpeg with libx264 and AAC, and Node 20+ for full coverage. The offline suite covers variable-rate timestamps, conflict handling, the original CSV, file parsing, evaluation, clip export, highlight reels, request controls and simulated workflow responses. No UFC footage, customer validation, live credential test or human-labeled benchmark is included.
-
-The font and Lucide icon licenses are in `web/`. The fighter artwork and illustrative stills are original synthetic images. Fightcut is an independent working title with no UFC affiliation.
+Fightcut is an independent project with no UFC affiliation. It reports media time and review annotations. It does not determine official fight statistics, damage, winners or judging scores.

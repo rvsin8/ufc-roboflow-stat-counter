@@ -14,7 +14,7 @@ def check(path):
     n = len(clock) - 1
     if n < 12:
         raise ValueError("Select an MP4 or MOV with at least 12 frames.")
-    step = 6
+    step = fight.DEFAULT_STRIDE
 
     def decode_only(jpeg):
         if not jpeg.startswith(b"\xff\xd8") or not jpeg.endswith(b"\xff\xd9"):

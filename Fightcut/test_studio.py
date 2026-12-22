@@ -35,7 +35,8 @@ def handler(path, content=b""):
     req.rfile = BytesIO(content)
     req.wfile = BytesIO()
     req.headers = valid_headers(len(content))
-    req.server = SimpleNamespace(key="fake-key", token="csrf", busy=Lock())
+    req.server = SimpleNamespace(config=fight.CloudConfig("qa-workspace", "qa-workflow", "fake-key"),
+                                 token="csrf", busy=Lock(), every=5, address=studio.ADDRESS)
     return req
 
 
@@ -67,17 +68,30 @@ class TestStudio(unittest.TestCase):
                     studio.write_upload(BytesIO(data), 25, Path(folder) / str(i))
 
     def test_status_and_disabled_analysis(self):
-        for key in ("", "fake-key"):
+        for enabled in (False, True):
             req = handler("/api/status")
-            req.server.key = key
+            if not enabled:
+                req.server.config = None
             req.do_GET()
             headers, body = req.wfile.getvalue().split(b"\r\n\r\n", 1)
-            self.assertEqual(json.loads(body), {"enabled": bool(key), "token": "csrf"})
+            self.assertEqual(json.loads(body), {
+                "enabled": enabled, "token": "csrf", "every": req.server.every,
+                "max_seconds": fight.MAX_SECONDS, "max_bytes": studio.MAX_BYTES,
+                "max_frames": fight.MAX_FRAMES, "max_pixels": fight.MAX_PIXELS})
             self.assertNotIn(b"Access-Control-Allow-Origin", headers)
         req = handler("/api/analyze", b"1234ftypmp42")
-        req.server.key = ""
+        req.server.config = None
         req.do_POST()
         self.assertIn(b"403 Forbidden", req.wfile.getvalue())
+
+    def test_validate_bound_port(self):
+        other = f"{studio.HOST}:{studio.PORT + 1}"
+        headers = valid_headers()
+        self.assertEqual(studio.authorize(headers, "csrf", other)[0], 403)
+        headers.replace_header("Host", other)
+        self.assertEqual(studio.authorize(headers, "csrf", other)[0], 403)
+        headers.replace_header("Origin", f"http://{other}")
+        self.assertIsNone(studio.authorize(headers, "csrf", other))
 
     def test_static_traversal(self):
         with TemporaryDirectory() as folder, patch("studio.WEB", Path(folder) / "web"):
@@ -105,10 +119,14 @@ class TestStudio(unittest.TestCase):
             req.disconnected = lambda: False
             with patch("fight.request_predictions", return_value=[{"class":"standing","confidence":0.9}]) as mock:
                 req.do_POST()
-            self.assertEqual(mock.call_count, 2)
+            self.assertEqual(mock.call_count, 3)
+            self.assertEqual(mock.call_args.kwargs["workspace"], req.server.config.workspace)
+            self.assertEqual(mock.call_args.kwargs["workflow"], req.server.config.workflow)
             headers, body = req.wfile.getvalue().split(b"\r\n\r\n", 1)
             self.assertIn(b"200 OK", headers)
             self.assertNotIn(b"fake-key", body)
+            self.assertNotIn(b"qa-workspace", body)
+            self.assertEqual(json.loads(body)["every"], req.server.every)
             self.assertEqual(json.loads(body)["segments"][0]["end"], 1)
             self.assertFalse(req.server.busy.locked())
 

@@ -52,13 +52,23 @@ function stateOf(label) {
   if (words.has('standing')) return 'standing'
 }
 
-function classify(cell, row) {
+function classify(cell, row, reproduce) {
   let data
   const label = 'CSV row ' + row
   try { data = JSON.parse(cell) }
   catch { fail(label + ' needs valid predictions JSON.') }
   const detections = Array.isArray(data) ? data : data?.predictions
   if (!Array.isArray(detections)) fail(label + ' needs a predictions array.')
+  if(reproduce){
+    const w=data.image?.width,h=data.image?.height
+    const boxes=[]
+    if(Number.isFinite(w)&&Number.isFinite(h)&&w>0&&h>0)for(const d of detections){
+      if(!d||![d.x,d.y,d.width,d.height,d.confidence].every(Number.isFinite)||d.width<=0||d.height<=0)continue
+      const name=String(d.class??d.class_name??'Detection')
+      boxes.push({name,state:stateOf(name),score:d.confidence,x:(d.x-d.width/2)/w,y:(d.y-d.height/2)/h,w:d.width/w,h:d.height/h})
+    }
+    reproduce({aspect:w>0&&h>0?w/h:null,boxes})
+  }
   const scores = {}
   for (const detection of detections) {
     const name = detection?.class ?? detection?.class_name
@@ -206,7 +216,7 @@ export function clipsCSV(items) {
   return [fields.join(','), ...items.flatMap(p=>formattedRows(p,true))].join('\r\n') + '\r\n'
 }
 
-export function parseTimeline(text, fps = 30) {
+export function parseTimeline(text, fps, onFrame) {
   if (typeof text !== 'string' || !text.trim()) fail('Choose a nonempty JSON or CSV file.')
   text = text.trimStart()
   if (text.startsWith('{') || text.startsWith('[')) {
@@ -229,7 +239,7 @@ export function parseTimeline(text, fps = 30) {
     rowNumber++
     if (row.length !== keys.length) fail('Check the column count in CSV row ' + rowNumber + '.')
     if (prediction >= 0) {
-      frames.push(classify(row[prediction], rowNumber))
+      frames.push(classify(row[prediction], rowNumber, onFrame))
       continue
     }
     const entry = {}
@@ -245,5 +255,6 @@ export function parseTimeline(text, fps = 30) {
     data.segments.push(entry)
   }
   if (rowNumber === 1) fail('CSV has a header but no data.')
+  if(prediction>=0&&!fps)fail("Enter the prediction rows per second for this CSV.")
   return prediction >= 0 ? fromFrames(frames, fps) : timeline(data)
 }

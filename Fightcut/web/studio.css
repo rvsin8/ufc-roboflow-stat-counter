@@ -1,0 +1,52 @@
+#welcome,.empty-studio .workbench,.empty-studio #finder,.empty-studio #activity{display:none}
+.empty-studio #welcome{display:grid;justify-items:center;align-content:center;gap:1.6em;flex:1}
+#drop{padding:clamp(28px,5.2vh,72px) 5%;width:min(90%,740px);text-align:center;display:flex;flex-direction:column;align-items:center;gap:1.13em;border:1px solid #ecf6ff1c;box-shadow:0 20px 80px #07131f24}
+#drop.dragging{outline:2px dashed var(--yellow);outline-offset:-10px}
+#drop h1{margin:0;font-size:clamp(2rem,3.5vw,3.25rem);font-weight:400;letter-spacing:-.05em}
+#drop p{color:#dfe7f0;max-width:34ch;font-size:1.09em;line-height:1.55}
+#drop .hint{font-size:.9em;color:#ced8e4}
+#drop .primary{padding:.9em 2.5em;margin-top:.5em}
+.octagon{width:4.4em;aspect-ratio:1;display:grid;place-items:center;background:#e7eff816;clip-path:polygon(30% 0,70% 0,100% 30%,100% 70%,70% 100%,30% 100%,0 70%,0 30%);color:var(--yellow)}
+.octagon svg{width:2.2em;height:2.2em;stroke-width:1.3}
+.welcomeActions{display:flex;gap:1.4em;align-items:center;justify-content:center;flex-wrap:wrap}
+.welcomeActions button{padding:.6em;font-size:.97em}
+#avatar,#fighters b{display:grid;place-items:center;aspect-ratio:1;border-radius:50%;background:#1525336b;font-weight:400}
+#avatar{height:100%;min-width:1.8em;font-size:1em}
+#fighters span{min-width:0}
+#fighters b{width:min(92%,12svh);border:2px solid #d2def343;font-size:1.5em;margin-bottom:.23em}
+#fighters strong{font-weight:400;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;max-width:100%}
+#fighters #redBadge{background:linear-gradient(145deg,#914f44,#2b242c)}
+#fighters #blueBadge{background:linear-gradient(145deg,#40627c,#102130)}
+#weight{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#projectCard img{width:92%;max-height:58%;object-fit:cover;border-radius:.7em}
+#roundBox{overflow-x:auto;scrollbar-width:none;overscroll-behavior-inline:contain}
+#roundBox button{flex:1 0 auto;padding:0 .7em}
+#roundBox.many{width:66%}
+#inner details{background:#ffffff08;border:1px solid #ecf6ff1d;border-radius:12px;padding:13px}
+#inner details[open]{display:grid;gap:12px}
+#inner summary{cursor:pointer}
+#inner progress{width:100%;height:10px;accent-color:var(--yellow)}
+#inner .compact{display:grid;grid-template-columns:1fr 1fr;gap:.8em}
+#inner #exportRate{margin-top:4px}
+#inner .err:empty{display:none}
+#inner .roundLabel{display:block}
+#claim{display:block;font-size:.9em;font-weight:400;color:#d4deeb}
+#inner h3{overflow-wrap:anywhere}
+#film .fc-cuts button.is-saved{outline:1px solid #e2f0fa8c}
+@media(max-width:980px){#analyze span{display:none}}
+@media(max-width:860px){
+ .empty-studio .shell{min-height:calc(100svh - 32px)}
+ #drop{width:100%;font-size:16px}
+ .welcomeActions{gap:.25em;flex-wrap:wrap}
+ .welcomeActions button{font-size:15px}
+ #inner .compact{grid-template-columns:1fr}
+}
+@media(max-width:550px){
+ #toolbar{gap:.21em}
+ #toolbar button{font-size:14px}
+ #toolbar #export{padding-inline:.75em}
+ #toolbar #zoom{width:min(9vw,45px)}
+ .welcomeActions{flex-direction:column}
+ #roundBox.many{width:90%}
+}
+@media(max-width:355px){#toolbar #zoom{display:none}#toolbar svg{width:1.25em;height:1.25em}}

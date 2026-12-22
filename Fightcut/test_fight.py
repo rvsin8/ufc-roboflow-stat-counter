@@ -8,9 +8,10 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import fight
 
@@ -120,6 +121,60 @@ class TestAudit(unittest.TestCase):
 
 
 class TestWorkflow(unittest.TestCase):
+    def test_cloud_configuration_is_explicit_and_redacted(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, "ROBOFLOW_WORKSPACE.*ROBOFLOW_WORKFLOW.*ROBOFLOW_API_KEY"):
+                fight.CloudConfig.from_env()
+            os.environ.update(ROBOFLOW_API_KEY="fake-key", ROBOFLOW_WORKSPACE="qa-team")
+            with self.assertRaisesRegex(ValueError, "ROBOFLOW_WORKFLOW"):
+                fight.CloudConfig.from_env()
+            os.environ["ROBOFLOW_WORKFLOW"] = "qa-workflow"
+            config = fight.CloudConfig.from_env()
+            self.assertEqual(config.workspace, "qa-team")
+            self.assertNotIn("fake-key", repr(config))
+            self.assertEqual(fight.media_env(), {})
+            for key, invalid in (("ROBOFLOW_WORKSPACE", "https://example.com"),
+                                 ("ROBOFLOW_WORKFLOW", "../other"),
+                                 ("ROBOFLOW_API_KEY", "invalid\nkey")):
+                with patch.dict(os.environ, {key: invalid}), self.assertRaises(ValueError):
+                    fight.CloudConfig.from_env()
+
+    def test_no_implicit_demo_or_network_on_empty_input(self):
+        out = StringIO()
+        with patch("fight.build_opener") as opener, redirect_stdout(out), self.assertRaises(SystemExit) as exit_:
+            fight.main([])
+        self.assertEqual(exit_.exception.code, 0)
+        self.assertIn("usage:", out.getvalue())
+        opener.assert_not_called()
+
+    def test_camera_requires_explicit_source_and_cloud_option(self):
+        import demo_test
+        cv, provider = MagicMock(), MagicMock()
+        initialize = provider.InferencePipeline.init_with_workflow
+        with patch.dict(sys.modules, cv2=cv, inference=provider), patch.dict(
+                os.environ, ROBOFLOW_API_KEY="fake-key", ROBOFLOW_WORKSPACE="qa-team",
+                ROBOFLOW_WORKFLOW="qa-flow"), redirect_stderr(StringIO()):
+            for args in ([], ["--camera", "2"], ["--cloud"], ["--cloud", "--camera", "-1"]):
+                with self.assertRaises(SystemExit):
+                    demo_test.main(args)
+            initialize.assert_not_called()
+            demo_test.main(["--camera", "2", "--max-fps", "13.5", "--cloud"])
+            options = initialize.call_args.kwargs
+            self.assertEqual(options["workspace_name"], "qa-team")
+            self.assertEqual(options["workflow_id"], "qa-flow")
+            self.assertEqual(options["video_reference"], 2)
+            self.assertEqual(options["max_fps"], 13.5)
+            initialize.return_value.start.assert_called_once_with()
+            initialize.return_value.join.assert_called_once_with()
+            cv.destroyAllWindows.assert_called_once_with()
+
+    def test_timer_preview_uses_media_time(self):
+        result = list(fight.timer_subtitles(ledger(("standing", 0.25), ("clinch", 0.5), ("standing", 0.9))))
+        self.assertIn("00:00:00,200 --> 00:00:00,250", result[2])
+        self.assertIn("00:00:00,250 --> 00:00:00,350", result[3])
+        self.assertIn("00:00:00,800 --> 00:00:00,900", result[-1])
+        self.assertIn("Standing 0.6s", result[-1])
+
     @patch("fight.build_opener")
     def test_no_key_in_url(self, opener):
         prediction = detections(("ground", 0.9))
@@ -146,10 +201,13 @@ class TestWorkflow(unittest.TestCase):
             clock = fight.frame_clock(video)
             self.assertEqual(clock[:3], [0.0, 0.3, 0.4])
             sequence = [detections(("standing", 1))] + [detections(("ground", 1))]*3
-            with patch.dict(os.environ, ROBOFLOW_API_KEY="fake-key"), patch(
+            with patch.dict(os.environ, ROBOFLOW_API_KEY="fake-key", ROBOFLOW_WORKSPACE="qa-team",
+                            ROBOFLOW_WORKFLOW="qa-workflow"), patch(
                     "fight.request_predictions", side_effect=sequence) as mock, redirect_stderr(StringIO()):
-                with self.assertRaises(SystemExit):
+                out = StringIO()
+                with redirect_stdout(out):
                     fight.main(["video", str(video)])
+                self.assertEqual(json.loads(out.getvalue())["requests_sent"], 0)
                 mock.assert_not_called()
                 fight.main(["video", str(video), "--cloud", "--every", "2", "-o", str(output)])
                 self.assertEqual(mock.call_count, 4)
