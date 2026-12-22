@@ -8,16 +8,17 @@ A local review and editing tool for MMA analysts and producers. It extends [the 
 2. With Python 3.10 or newer, run `python3 studio.py`. No Python packages are needed for review.
 3. Open [the local review screen](http://127.0.0.1:8765/) in a browser. The server stays on this computer. Press Control-C in Terminal to stop it.
 
-Each browser and site address keeps its own edits. Export timeline JSON to move a project. Reattach the matching video from Fight library after reopening.
+Each browser and site address keeps its own edits. Export timeline JSON to move a project. Reattach the matching video from **Fight library** after reopening.
 
 ## A 90-second producer demo
 
-- **Start on the dashboard.** Select a position to jump to matching clips. Choose the round number to cycle through the demo rounds. Use Home or Escape to return to the dashboard. The up and down arrows move through the menu and Enter opens the selected item.
-- **Find the story.** The opening project uses fictional fighters, generated stills and example scores. Choose Fight review and search for `clinch to ground` in Round 1. Select the first result to jump to 00:42. Bookmark the first and third results. Open Saved clips to play the selections or download the list.
-- **Check a call.** In Compare, try the sample comparison. Select a disagreement to jump to a disputed cut. Use Split, Edit segment and Undo. The example scores only illustrate the controls.
-- **Show the data.** Select Detection replay on the dashboard. The 675 bounding-box frames are the original Roboflow detections. Playback reconstructs coordinates on a grid. This CSV does not include its video. At an assumed 30 rows per second it covers 22.5 seconds. The smoothed estimates are 0.7s standing, 5.1s clinch and 16.7s ground.
-- **Bring in footage.** Choose Import footage with a local, browser-compatible MP4 and its matching JSON or CSV. Without a timeline the round starts unlabeled. Use a clip with an authorized source and the same start point and duration as its labels. Timecodes are elapsed media time. Breaks and replays require review.
-- **Hand off a cut.** Export a timeline in CSV or JSON or create a video-only 30 fps CMX 3600 edit list for a compatible editing system. Check the edit list against the source frame rate before conforming. Bookmarks identify the segments to include in an MP4 reel.
+1. **Open the example.** Home shows the current fight, review progress and time by position. Select **Round 1** above the preview, then **Resume review**. The Rivers vs Kovac example uses fictional fighters, generated stills and example scores.
+2. **Find an exchange.** Select **Search footage** to open the segment list and type `clinch to ground`. The first match starts at 00:42. Bookmark the first and third matches. Open **Saved clips** to play your selections or download the list.
+3. **Check the cut.** Select the first match. Use the timeline zoom controls to inspect the 00:42–01:08 interval. The position dropdown applies a label immediately. Select **Selected segment**, **In** or **Out** to adjust timing, add notes or mark the segment as reviewed. To test a new cut, move the playhead inside a segment, choose **Split**, then **Undo**.
+4. **Compare labels.** Select the yellow octagonal play symbol or **Home** in the navigation rail. Open **Compare** and choose **Try a sample comparison**. Select a disagreement to jump to the disputed cut. The sample scores only illustrate the controls.
+5. **Replay recorded detections.** Open **Fight library** on Home and choose **Test video switch**. You can also access the library and playback speed through **Settings**. Playback reconstructs 675 frames of Roboflow bounding boxes on a grid. The CSV does not include its video. At an assumed 30 rows per second it covers 22.5 seconds. The smoothed estimates are 0.7s standing, 5.1s clinch and 16.7s ground.
+6. **Bring in footage.** Choose **Import video** on Home with a local, browser-compatible MP4 and its matching JSON or CSV. Without a timeline the round starts unlabeled. Use authorized footage with the same start point and duration as its labels. Timecodes are elapsed media time. Breaks and replays require review.
+7. **Hand off a cut.** Select **Export** on the timeline to save CSV, JSON or a video-only 30 fps CMX 3600 edit list. Check the edit list against the source frame rate before conforming. Bookmarks identify the segments to include in an MP4 reel.
 
 ## Render a highlight reel
 
@@ -45,7 +46,7 @@ Each timeline has one state per instant. Red or blue control is a separate annot
 
 ```sh
 python3 -B -m unittest discover -v
-node --test io.test.mjs
+node --test io.test.mjs review.test.mjs
 python3 demo.py
 ```
 

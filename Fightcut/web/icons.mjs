@@ -1,4 +1,14 @@
 const paths={
+ home:'M3 10l9-8 9 8v11h-7v-7h-4v7H3z',
+ screen:'M5 4h14q3 0 3 3v10q0 3-3 3H5q-3 0-3-3V7q0-3 3-3zM10 8l6 4-6 4z',
+ library:'M5 4h14M4 7h16q2 0 2 2v11q0 2-2 2H4q-2 0-2-2V9q0-2 2-2zM9 11l6 3.5L9 18zM8 1h8',
+ compare:'M10 3h9q2 0 2 2v9q0 2-2 2H9q-1 0-1-2V5q0-2 2-2zM5 8q-2 0-2 2v9q0 2 2 2h9q2 0 2-2',
+ bell:'M9 20a3.2 3.2 0 0 0 6 0M4 17q-2 0-.5-2 2-2 2-6a6.5 6.5 0 1 1 13 0q0 4 2 6 1.5 2-.5 2z',
+ settings:'M9.5 2h5l.7 2.6 2 .9 2.4-1.1 2.3 4-2 1.9.1 3 1.9 2-2.3 4-2.5-1.1-2 .9-.6 2.9h-5l-.7-2.9-2-.9-2.4 1.1-2.3-4 2-2-.1-3-1.9-1.9 2.3-4 2.5 1.1 2-.9z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
+ down:'M5 9l7 7 7-7',
+ more:'M4 12h.1m7.9 0h.1m7.9 0h.1',
+ plus:'M4 12h16M12 4v16',minus:'M4 12h16',
+ lines:'M4 6h16M4 12h16M4 18h16',
  film:'M3 4h18v16H3z M3 8h18 M8 4v4 M16 4v4 M10 11l5 3-5 3z',
  grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
  bookmark:'M5 5q0-2 2-2h10q2 0 2 2v16l-7-4.5L5 21z',
@@ -14,7 +24,7 @@ const paths={
  cut:'M9 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0M8 8l12 12M8 16 20 4',
  edit:'M4 16v4h4L21 7l-4-4zM14 6l4 4',
  undo:'M4 11l5-5M4 11l5 5M4 11h10q6 0 6 7',
- filter:'M3 7h4m4 0h10M7 5h4v4H7zM3 17h10m4 0h4M13 15h4v4h-4z',
+ filter:'M3 7h10m4 0h4M13 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M3 17h4m4 0h10M7 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
  search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
  help:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.2c-1 .8-2 1.2-2 2.8M12 17h.01',
  info:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6M12 7h.01',
@@ -25,5 +35,5 @@ const paths={
 }
 export function icon(name){
  const solid=['play','pause','previous','next'].includes(name)
- return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="'+(solid?'currentColor':'none')+'" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="'+(solid?'.75':'1.8')+'"><path d="'+paths[name]+'"/></svg>'
+ return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="'+(solid?'currentColor':'none')+'" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="'+(solid?'.75':name==='more'?'3':'1.55')+'"><path d="'+paths[name]+'"/></svg>'
 }

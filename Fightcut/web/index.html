@@ -1,114 +1,129 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0c0e11"><meta name="description" content="Review MMA footage and Roboflow detections, edit time-coded positions and save clips.">
-<title>Fightcut · Fight hub</title>
-<link rel="modulepreload" href="./app.mjs?v=hub3" fetchpriority="high">
-<link rel="preload" as="image" href="arena.webp" fetchpriority="high">
-<link rel="preload" as="image" href="swipe.webp">
-<link rel="preload" as="font" href="corner.woff" type="font/woff" crossorigin>
-<link rel="preload" as="font" href="striker.woff" type="font/woff" crossorigin>
-<link rel="modulepreload" href="dashboard.mjs">
-<link rel="modulepreload" href="io.mjs">
-<link rel="modulepreload" href="metrics.mjs">
-<link rel="modulepreload" href="icons.mjs">
-<link rel="preload" href="sample.csv" as="fetch" crossorigin>
-<link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="dialogs.css">
-<link rel="stylesheet" href="compare.css">
-<link rel="stylesheet" href="dashboard.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14212b">
+<meta name="description" content="Watch MMA footage, review positions and save timecoded clips with Fightcut.">
+<title>Fightcut · Home</title>
+<link rel="icon" type="image/svg+xml" href="mark.svg?v=5">
+<link rel="preload" href="backdrop.webp" as="image">
+<link rel="preload" href="standing.webp" as="image" fetchpriority="high">
+<link rel="preload" href="regular.woff" as="font" type="font/woff" crossorigin>
+<link rel="modulepreload" href="./app.mjs?v=glass2">
+<link rel="modulepreload" href="./dashboard.mjs?v=glass2">
+<link rel="modulepreload" href="./timeline.mjs?v=glass2">
+<link rel="stylesheet" href="style.css?v=glass2">
+<link rel="stylesheet" href="dashboard.css?v=glass3">
+<link rel="stylesheet" href="timeline.css?v=glass2">
+<link rel="stylesheet" href="dialogs.css?v=glass3">
+<link rel="stylesheet" href="compare.css?v=glass2">
 </head>
 <body class="at-home">
-<section id="hub" aria-label="Fightcut home">
- <div class="arena">
-  <div class="signature" aria-label="Fightcut"><img src="mark.svg" alt="">FIGHTCUT</div>
-  <nav class="choices" aria-label="Main menu">
-    <button class="chosen" data-action="watch"><span>Fight review</span><small>Open the timeline and review clips</small></button>
-    <button data-action="import"><span>Import footage</span><small>Load a video or its position data</small></button>
-    <button data-action="library"><span>Fight library</span><small>Choose a fight or attach a video</small></button>
-    <button data-action="saved"><span>Saved clips</span><small>Play or export bookmarked clips</small></button>
-    <button data-action="compare"><span>Compare labels</span><small>Check positions against a reference</small></button>
-    <button data-action="export"><span>Export</span><small>Download the timeline or edit list</small></button>
-    <button data-action="about"><span>How to use</span><small>Learn the review and editing controls</small></button>
-  </nav>
-  <section class="board" aria-label="Current fight">
-   <button id="project-card" title="Choose a project">
-    <span class="avatar"><img id="avatar-photo" src="stills/1.jpg" alt=""><b><span id="round-tag">1</span></b></span>
-    <span class="card-name"><b id="hub-title">Rivers vs Kovac</b><progress aria-label="Review progress" max="100" value="0" id="completion"></progress></span>
-    <small id="kind">Illustrated demo</small>
-   </button>
-   <div class="breakdown">
-    <div class="summary">
-     <h2>Top positions</h2>
-     <div><button id="hub-round" title="Switch round">Round 1</button><strong id="duration"><i data-glyph="Timer"></i><span>05:00</span></strong></div>
+<main class="shell" aria-label="Fightcut">
+ <header class="mast">
+  <button id="brand" title="Fightcut home" aria-label="Fightcut home"><img src="mark.svg?v=5" alt=""></button>
+  <div id="finder">
+    <div class="searchbox">
+     <button id="find" data-icon="search" aria-label="Search segments"></button>
+     <input type="search" placeholder="Search footage" id="search" aria-label="Search footage" autocomplete="off" aria-controls="results" aria-expanded="false">
+     <button id="filters" data-icon="filter" aria-label="Filter segments" title="Filter segments"></button>
     </div>
-    <div id="positionList"><p role="status">Loading round data…</p></div>
-   </div>
-   <button id="replay" disabled><span>Detection replay</span><small id="sample-note">Loading sample…</small></button>
-  </section>
-  <div class="prompts">
-   <button data-go="library"><i data-glyph="Menu"></i>Change fight</button>
-   <button data-go="saved"><i data-glyph="GalleryHorizontalEnd"></i>Saved clips <span id="hub-count"></span></button>
-   <button data-go="select"><i data-glyph="CornerDownLeft"></i>Select</button>
-   <button class="pad" data-go="keys"><em>Homepage</em><i data-glyph="Keyboard"></i></button>
-  </div>
- </div>
-</section>
-<div id="workspace" hidden>
-<header><div class="wrap bar">
-  <button class="brand" title="Fightcut home" id="home-button" aria-label="Main menu"><img width="37" height="34" src="mark.svg" alt="">FIGHTCUT</button>
-  <nav><button id="menuTab" class="nav" data-icon="grid">Home</button><button id="review" class="nav active" data-icon="film">Review</button><button class="nav" id="library">Library</button><button class="nav" id="saved" data-icon="bookmark">Saved clips <span id="nSaved" hidden></span></button></nav>
-  <button id="keys" class="iconBtn" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" data-icon="keyboard"></button>
-  <button id="import" class="primary" data-icon="upload">Import<span class="long"> footage</span></button>
-</div></header>
-<main class="wrap">
-  <div class="fightHead">
-    <div class="heading"><div class="name"><h1 id="title"></h1><button id="source" title="About this source"></button></div><p id="subtitle"></p></div>
-    <div class="right"><div id="roundBox" class="select"><select id="round" aria-label="Round"><option value="1">Round 1</option><option value="2">Round 2</option><option value="3">Round 3</option></select></div>
-    <button class="secondary" data-icon="wave" id="compare">Compare</button>
-    <button class="secondary" data-icon="download" id="export">Export</button></div>
-  </div>
-  <div class="studio">
-    <div class="screen">
-      <section id="viewport" aria-label="Fight player">
-        <div id="media"><img id="still" alt="Illustrated fight position"><video playsinline id="video" hidden preload="metadata"></video><canvas width="1056" height="594" id="visual" hidden></canvas></div>
-        <div class="readout" id="state"></div>
-        <button class="overIcon" id="mark" title="Save clip" aria-label="Save clip" data-icon="bookmark"></button>
-        <div class="transport">
-          <input type="range" min="0" max="300" value="0" step="0.01" id="seek" aria-label="Seek footage">
-          <div class="playerBar">
-            <button id="play" aria-label="Play" title="Play / pause (Space)" data-icon="play"></button>
-            <button id="prev" aria-label="Previous segment" title="Previous segment" data-icon="previous"></button>
-            <button id="next" aria-label="Next segment" title="Next segment" data-icon="next"></button>
-            <span class="clock"><b id="elapsed">00:00</b><span>/</span><span id="length">05:00</span></span>
-            <button id="sound" title="Mute (M)" aria-label="Mute" data-icon="volume" hidden></button>
-            <button id="speed" title="Change playback speed" aria-label="Playback speed">1×</button>
-            <button id="full" aria-label="Fullscreen" title="Fullscreen (F)" data-icon="full"></button>
-          </div>
-        </div>
-      </section>
-      <section class="timeline panel">
-        <div class="topline"><h2>Fight timeline</h2><div class="right small">
-          <button id="split" data-icon="cut" title="Split at playhead (S)">Split</button>
-          <button id="edit" data-icon="edit" title="Edit current segment (E)">Edit<span class="long"> segment</span></button>
-          <button id="undo" title="Undo (Ctrl/⌘ Z)" aria-label="Undo" data-icon="undo" disabled></button>
-        </div></div>
-        <div class="scale" id="scale"><div id="ticks"></div><div id="track"></div><div id="pointer"></div></div>
-        <div class="legend" id="legend"></div>
-      </section>
-    </div>
-    <section class="log panel">
-      <div class="logHead"><div class="topline"><h2>Segments <span class="badge" id="num"></span></h2><button id="filters" title="Filter segments" data-icon="filter">Filter</button></div>
-        <div class="search"><i data-icon="search"></i><input type="search" aria-label="Search segments" id="search" placeholder="Search segments…"></div><div id="activeFilter" hidden></div>
-      </div>
-      <div id="list" role="list" aria-label="Time-coded position segments"></div>
+    <section id="results" hidden>
+     <div class="results-title"><span>Segments <b id="num"></b></span><div id="activeFilter" hidden></div><button id="hideResults" aria-label="Close search" data-icon="x"></button></div>
+     <div id="list" role="list" aria-label="Time-coded position segments"></div>
     </section>
   </div>
-  <footer><span id="saveInfo"></span><button data-icon="help" id="about">How to use Fightcut</button></footer>
+  <div class="account">
+   <button id="activity" aria-label="Review updates" data-icon="bell" title="Review updates"></button>
+   <button id="profile" title="Reviewer profile"><img alt="" src="reviewer.webp?v=2"><span id="who">Ravneet</span><i data-icon="down"></i></button>
+  </div>
+ </header>
+ <section class="workbench">
+  <nav aria-label="Main navigation" class="rail">
+    <button id="home" aria-label="Home" title="Home" data-icon="home" aria-current="page"></button>
+    <button id="review" aria-label="Fight review" title="Fight review" data-icon="screen"></button>
+    <button id="railSaved" aria-label="Saved clips" title="Saved clips" data-icon="bookmark"></button>
+    <button id="settings" aria-label="Settings" title="Settings" data-icon="settings"></button>
+  </nav>
+  <section id="bout" class="glass homeOnly">
+    <div class="between"><h2>Current fight</h2><button id="boutMenu" title="Project options" aria-label="Project options" data-icon="more"></button></div>
+    <button id="fighters" aria-label="About the current fight">
+     <span><img src="rivers.webp" alt="">Rivers</span><small>vs</small><span><img src="kovac.webp" alt="">Kovac</span>
+    </button>
+    <button id="projectCard" hidden><i data-icon="film"></i><span></span></button>
+    <div class="between boutFoot"><span id="weight">Welterweight</span><span id="format">3 rounds</span></div>
+  </section>
+  <section id="progress" class="glass homeOnly">
+    <h2>Review progress</h2>
+    <button id="meter" title="Review outstanding segments">
+     <svg viewBox="0 0 240 207" aria-hidden="true">
+      <path class="arc" d="M42.93 193.07 A109 109 0 1 1 197.07 193.07" pathLength="100"/>
+      <path class="arc" id="fillMeter" d="M42.93 193.07 A109 109 0 1 1 197.07 193.07" pathLength="100"/>
+      <g id="graduations"></g>
+     </svg>
+     <span class="reading"><span id="percentage"></span><small id="reviewed"></small></span>
+    </button>
+    <button id="resume" class="primary" data-icon="play">Resume review</button>
+  </section>
+  <section id="viewport" aria-label="Fight player">
+    <div id="media" role="button" tabindex="0" aria-label="Play or pause footage">
+      <img id="still" src="standing.webp" alt="Illustrated MMA demo, Rivers vs Kovac" draggable="false">
+      <video id="video" preload="auto" hidden playsinline></video>
+      <canvas id="visual" width="1280" height="720" hidden></canvas>
+    </div>
+    <div id="roundBox" aria-label="Round selection">
+     <button data-round="1">Round 1</button><button data-round="2">Round 2</button><button data-round="3">Round 3</button>
+    </div>
+    <div class="transport">
+      <div class="time"><span id="elapsed">00:00</span> / <span id="length">05:00</span></div>
+      <div class="transportMain">
+       <button id="prev" aria-label="Previous segment" title="Previous segment" data-icon="previous"></button>
+       <button id="play" aria-label="Play" data-icon="play"></button>
+       <button id="next" aria-label="Next segment" title="Next segment" data-icon="next"></button>
+      </div>
+      <div class="transportMore"><button id="sound" hidden aria-label="Mute" data-icon="volume"></button><button id="full" aria-label="Fullscreen" title="Fullscreen" data-icon="full"></button></div>
+      <input type="range" aria-label="Seek footage" id="seek" step=".01" value="0" min="0" max="300">
+    </div>
+  </section>
+  <section class="actions homeOnly" aria-label="Quick actions">
+    <button class="glass" id="import" data-icon="upload">Import video</button>
+    <button class="glass" id="library" data-icon="library">Fight library</button>
+    <button class="glass" id="saved" data-icon="bookmark">Saved clips</button>
+    <button class="glass" id="compare" data-icon="compare">Compare</button>
+  </section>
+  <section id="chart" class="glass homeOnly">
+    <h2>Position time</h2><div id="bars"></div>
+  </section>
+  <aside class="glass reviewOnly" id="inspector">
+   <button id="source" title="About this project"><span id="title"></span><span id="subtitle"></span></button>
+   <section class="summary"><h3>Position time</h3><div id="positionList"></div></section>
+   <div id="selection">
+    <div class="between"><button id="edit" aria-label="Edit segment" title="Edit segment, notes and review status">Selected segment</button>
+      <button id="mark" data-icon="bookmark" aria-label="Save clip"></button></div>
+    <div class="select"><select id="position" aria-label="Selected position"></select></div>
+    <div id="range"><button id="inpoint" title="Edit start time">In<b></b></button><button id="outpoint" title="Edit end time">Out<b></b></button></div>
+   </div>
+  </aside>
+  <section id="timeline" class="glass reviewOnly">
+    <div id="toolbar">
+      <h2>Timeline</h2>
+      <button id="split" data-icon="cut" title="Split at playhead">Split</button>
+      <button id="saveCut" data-icon="bookmark" aria-label="Bookmark segment" title="Bookmark segment"></button>
+      <button id="undo" data-icon="undo" aria-label="Undo" title="Undo" disabled></button>
+      <div id="magnify">
+        <button id="zoomOut" aria-label="Zoom out" data-icon="minus"></button>
+        <input id="zoom" type="range" aria-label="Timeline zoom">
+        <button id="zoomIn" aria-label="Zoom in" data-icon="plus"></button>
+      </div>
+      <button id="export" class="primary">Export</button>
+    </div>
+    <div id="film"></div>
+  </section>
+ </section>
 </main>
-</div>
 <dialog id="modal"><div class="modalHead"><h2 id="dialogTitle"></h2><button id="close" aria-label="Close" data-icon="x"></button></div><div id="inner"></div></dialog>
 <div role="status" id="toast" hidden></div>
-<script type="module" src="./app.mjs?v=hub3"></script>
+<script type="module" src="./app.mjs?v=glass2"></script>
 </body>
 </html>
