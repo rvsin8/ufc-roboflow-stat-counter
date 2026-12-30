@@ -121,6 +121,22 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 yield prefix + rf"{{\pos({left},{max(0,top-size)})\an7}}" + label + "\n"
 
 
+def require_annotation_filters():
+    """Fail before rendering when the local FFmpeg lacks libass filters."""
+    listing = subprocess.check_output(
+        ["ffmpeg", "-hide_banner", "-filters"], env=fight.media_env(),
+        stderr=subprocess.STDOUT, text=True, timeout=15)
+    available = set()
+    for line in listing.splitlines():
+        fields = line.split()
+        if len(fields) >= 3 and len(fields[0]) == 3 and "->" in fields[2]:
+            available.add(fields[1])
+    missing = {"ass", "subtitles"} - available
+    if missing:
+        raise ValueError("FFmpeg annotation requires libass filters: "
+                         + ", ".join(sorted(missing)))
+
+
 def create_annotated_video_from_csv(video_path, csv_path, output_path="annotated_video.mp4", csv_fps=None):
     """Burn raw boxes and the same single-position timeline as the review app into an MP4."""
     video, rows, output = (Path(p).resolve() for p in (video_path, csv_path, output_path))
@@ -131,6 +147,7 @@ def create_annotated_video_from_csv(video_path, csv_path, output_path="annotated
     data = fight.build(fight.csv_samples(rows, csv_fps), rows.stem)
     if abs(fight.frame_clock(video)[-1] - data["duration"]) > .05:
         raise ValueError("video and CSV durations differ by more than 50 ms, check --fps")
+    require_annotation_filters()
     stream = json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", *fight.input_options(False), "-select_streams", "v:0",
         "-show_entries", "stream=width,height:stream_side_data=rotation", "-of", "json", str(video)
