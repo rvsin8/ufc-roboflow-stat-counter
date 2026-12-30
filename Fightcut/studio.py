@@ -118,8 +118,9 @@ class Studio(BaseHTTPRequestHandler):
             })
         try:
             name = unquote(urlsplit(self.path).path).lstrip("/") or "index.html"
-            target = (WEB / name).resolve()
-            if not target.is_relative_to(WEB) or not target.is_file():
+            root = WEB.resolve()
+            target = (root / name).resolve()
+            if not target.is_relative_to(root) or not target.is_file():
                 raise FileNotFoundError()
             f = target.open("rb")
         except (OSError, ValueError, RuntimeError):

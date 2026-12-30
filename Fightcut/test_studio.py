@@ -107,6 +107,28 @@ class TestStudio(unittest.TestCase):
             req.do_GET()
             self.assertIn(b"visible", req.wfile.getvalue())
 
+    def test_static_root_alias(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            web = root / "web"
+            web.mkdir()
+            (web / "index.html").write_text("visible")
+            (root / "secret.txt").write_text("hidden")
+            alias = root / "alias"
+            try:
+                alias.symlink_to(web, target_is_directory=True)
+            except OSError as exc:
+                self.skipTest(f"directory symlinks unavailable: {exc}")
+            with patch("studio.WEB", alias):
+                req = handler("/")
+                req.do_GET()
+                self.assertIn(b"200 OK", req.wfile.getvalue())
+                self.assertIn(b"visible", req.wfile.getvalue())
+                req = handler("/../secret.txt")
+                req.do_GET()
+                self.assertIn(b"404 Not Found", req.wfile.getvalue())
+                self.assertNotIn(b"hidden", req.wfile.getvalue())
+
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "install FFmpeg to run")
     def test_restricted_decode(self):
         with TemporaryDirectory() as folder:

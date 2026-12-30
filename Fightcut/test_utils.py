@@ -9,6 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import fight
 
@@ -102,6 +103,19 @@ class MediaUtilities(unittest.TestCase):
                      "-f", "rawvideo", "pipe:1")
         self.assertEqual(len(raw), 320 * 180 * (len(expected)-1))
         self.assertGreater(max(raw), 32)
+
+    def test_annotation_missing_filters_fails_before_render(self):
+        output = self.folder / "unsupported.mp4"
+        original = subprocess.check_output
+        def mocked(args, **kwargs):
+            if args == ["ffmpeg", "-hide_banner", "-filters"]:
+                return " ... ass V->V Render ASS subtitles\n"
+            return original(args, **kwargs)
+        with patch("utils.subprocess.check_output", side_effect=mocked):
+            with self.assertRaisesRegex(ValueError, "requires libass filters: subtitles"):
+                self.utils.create_annotated_video_from_csv(
+                    self.source, self.csv_path, output, csv_fps=4)
+        self.assertFalse(output.exists())
 
     def test_conflicting_detections_do_not_double_count_time(self):
         ledger = fight.build(fight.csv_samples(self.csv_path, 4), "test")
